@@ -281,7 +281,11 @@ describe("VICE MCP tools", () => {
         const context = await setup();
         const result = await context.client.callTool({ name: `vice_${name}`, arguments: args });
         expect(result.isError, JSON.stringify(result)).not.toBe(true);
-        expect(context[mode]).toHaveBeenCalledExactlyOnceWith(command);
+        if (name === "run_until") {
+            expect(context.execute).toHaveBeenCalledExactlyOnceWith(command, 300000);
+        } else {
+            expect(context[mode]).toHaveBeenCalledExactlyOnceWith(command);
+        }
         for (const other of ["execute", "send", "assemble"] as const) {
             if (other !== mode) expect(context[other]).not.toHaveBeenCalled();
         }

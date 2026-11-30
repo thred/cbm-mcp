@@ -45,6 +45,41 @@ async function monitor(onCommand: (command: string, socket: Socket) => void, tim
 }
 
 describe("MonitorClient", () => {
+    it("retries the TCP connection until a paused VICE monitor becomes available", async () => {
+        const server = createServer((socket) => {
+            socket.once("data", () => {
+                socket.write("register data\n(C:$1234) ");
+            });
+        });
+        const port = await new Promise<number>((resolve, reject) => {
+            const probe = createServer();
+            probe.listen(0, "127.0.0.1", () => {
+                const address = probe.address();
+                if (!address || typeof address === "string") {
+                    probe.close();
+                    reject(new Error("Expected TCP address."));
+                    return;
+                }
+                const reservedPort = address.port;
+                probe.close((error) => {
+                    if (error) reject(error);
+                    else resolve(reservedPort);
+                });
+            });
+        });
+        const client = new MonitorClient({ port, timeoutMs: 500 });
+        setTimeout(() => {
+            server.listen(port, "127.0.0.1");
+        }, 100);
+        cleanup.push(async () => {
+            await client.disconnect();
+            await new Promise<void>((resolve) => server.close(() => resolve()));
+        });
+
+        await client.connect(1000);
+        expect(client.connected).toBe(true);
+    });
+
     it("does not reconnect after an exclusive session loses its connection", async () => {
         const { client, commands } = await monitor((command, socket) => {
             if (command === "close") socket.destroy();

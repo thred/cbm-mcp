@@ -741,12 +741,29 @@ export class ViceMonitorTools {
     @McpUtils.tool(
         ViceMonitorTools.fieldTool(
             "run_until",
-            "Run to an address using a temporary breakpoint. Waits for a monitor prompt; timeout does not cancel execution or remove the checkpoint.",
-            { address: ViceMonitorTools.address() },
+            "Run to an address using a temporary breakpoint issued over the remote monitor. Waits for the monitor prompt; timeout does not cancel execution or remove the checkpoint.",
+            {
+                address: ViceMonitorTools.address(),
+                timeoutMs: {
+                    schema: {
+                        type: "integer",
+                        minimum: 1000,
+                        maximum: 3600000,
+                        default: 300000,
+                        description: "Maximum time to wait for the target address.",
+                    },
+                    format: (value) => String(value),
+                },
+            },
         ),
     )
     runUntil(args: ToolArguments): Promise<string> {
-        return this.fieldCommand(args, { address: ViceMonitorTools.address() }, (values) => `until ${values.address}`);
+        const timeoutMs = McpUtils.integer(args, "timeoutMs", 1000, 3600000, 300000);
+        const tokens = McpUtils.formatArguments(args, { address: ViceMonitorTools.address() });
+        return this.monitor.execute(
+            `until ${tokens.address}`,
+            timeoutMs,
+        );
     }
 
     @McpUtils.tool(

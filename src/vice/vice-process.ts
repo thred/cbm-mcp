@@ -57,11 +57,11 @@ async function viceDirectories(directory: string, machine: ViceMachine): Promise
         const entries = await readdir(directory, { withFileTypes: true });
         for (const entry of entries) {
             if (entry.isDirectory() && /^vice/i.test(entry.name)) {
-                candidates.push(join(directory, entry.name, "bin", process.platform === "win32" ? `${machine}.exe` : machine));
                 candidates.push(
                     join(directory, entry.name, "Contents", "Resources", "bin", process.platform === "win32" ? `${machine}.exe` : machine),
                 );
                 candidates.push(join(directory, entry.name, "Contents", "MacOS", machine));
+                candidates.push(join(directory, entry.name, "bin", process.platform === "win32" ? `${machine}.exe` : machine));
             }
         }
     } catch {

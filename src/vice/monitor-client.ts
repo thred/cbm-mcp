@@ -69,8 +69,11 @@ export class MonitorClient {
     }
 
     /** Establish a session and consume VICE's initial prompt and register reply. */
-    connect(): Promise<void> {
-        return this.enqueue(() => this.open());
+    connect(timeoutMs = 30000): Promise<void> {
+        if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647) {
+            return Promise.reject(new Error("Monitor connection timeout must be an integer from 1 to 2147483647 ms."));
+        }
+        return this.enqueue(() => this.open(timeoutMs));
     }
 
     /** Close the socket only; this does not send quit or resume the emulator. */
@@ -79,14 +82,17 @@ export class MonitorClient {
     }
 
     /** Execute one prompt-returning command. Callers must construct safe commands. */
-    execute(command: string): Promise<string> {
+    execute(command: string, timeoutMs?: number): Promise<string> {
         if (!command.trim() || /[\r\n\0]/.test(command)) {
             return Promise.reject(new Error("Expected one nonempty monitor command without line breaks or NUL bytes."));
+        }
+        if (timeoutMs !== undefined && (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647)) {
+            return Promise.reject(new Error("Monitor command timeout must be an integer from 1 to 2147483647 ms."));
         }
 
         return this.enqueue(async () => {
             await this.open();
-            return this.request(command);
+            return this.request(command, timeoutMs);
         });
     }
 
@@ -204,11 +210,31 @@ export class MonitorClient {
         return result;
     }
 
-    private async open(): Promise<void> {
+    private async open(timeoutMs = 30000): Promise<void> {
         if (this.connected) {
             return;
         }
 
+        const deadline = Date.now() + timeoutMs;
+        let lastError: Error | undefined;
+        while (Date.now() < deadline) {
+            try {
+                await this.openOnce();
+                this.ready = true;
+                this.failure = undefined;
+                return;
+            } catch (error) {
+                lastError = error instanceof Error ? error : new Error(String(error));
+                const remaining = deadline - Date.now();
+                if (remaining > 0) {
+                    await new Promise((resolve) => setTimeout(resolve, Math.min(100, remaining)));
+                }
+            }
+        }
+        throw lastError ?? new Error(`Timed out connecting to the VICE monitor at ${this.host}:${this.port}.`);
+    }
+
+    private async openOnce(): Promise<void> {
         const socket = new Socket();
         this.socket = socket;
         this.buffer = "";
@@ -232,17 +258,15 @@ export class MonitorClient {
         const handshake = this.waitForReply(true);
         socket.connect({ host: this.host, port: this.port }, () => socket.write("registers\n"));
         await handshake;
-        this.ready = true;
-        this.failure = undefined;
     }
 
-    private request(command: string): Promise<string> {
-        const reply = this.waitForReply(false);
+    private request(command: string, timeoutMs?: number): Promise<string> {
+        const reply = this.waitForReply(false, timeoutMs);
         this.socket!.write(`${command}\n`);
         return reply;
     }
 
-    private waitForReply(requireOutput: boolean): Promise<string> {
+    private waitForReply(requireOutput: boolean, timeoutMs = this.timeoutMs): Promise<string> {
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
                 const phase = requireOutput ? "connection handshake" : "command";

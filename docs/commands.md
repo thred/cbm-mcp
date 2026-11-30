@@ -132,7 +132,7 @@ All tool names in the tables have the `vice_` prefix.
 | `radix`            | `radix`                  | `[radix]`: `H`, `D`, `O`, `B`                               | reply       |
 | `goto`             | `goto`                   | `address`                                                   | send        |
 | `step_out`         | `return`                 | None                                                        | reply       |
-| `run_until`        | `until`                  | `address`                                                   | reply       |
+| `run_until`        | `until`                  | `address`, optional `timeoutMs` (default 300000 ms)         | reply       |
 | `io`               | `io`                     | `[address]` for chip details                                | reply       |
 | `stopwatch`        | `stopwatch`              | `[action]`: `reset`                                         | reply       |
 | `cpu_history`      | `cpuhistory`             | `[count]`, `[spaces]` (1-5 unique spaces)                   | reply       |
