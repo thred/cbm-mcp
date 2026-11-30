@@ -20,6 +20,12 @@ import {
 } from "./c64-labels.js";
 import { validateC64BankingContext, type C64BankingContext } from "./c64-system-annotations.js";
 import { C6510Decoder } from "./c6510-decoder.js";
+import {
+    defaultC64Review,
+    type C64AnalysisReview,
+    type C64ReviewEvidence,
+    type C64ReviewStatus,
+} from "./c64-analysis-review.js";
 
 export type C64AnnotationKind = "block" | "entry";
 
@@ -32,6 +38,7 @@ export interface C64AnalysisAnnotation {
     readonly name: string;
     readonly description: string;
     readonly instructions: readonly (readonly number[])[];
+    readonly review?: C64AnalysisReview;
 }
 
 export interface C64AnnotationMatch {
@@ -96,7 +103,7 @@ interface SavedUserEntry {
 }
 
 interface SavedState {
-    readonly version: 5;
+    readonly version: 6;
     readonly programId: string;
     readonly snapshots: readonly SavedSnapshot[];
     readonly userEntries: readonly SavedUserEntry[];
@@ -197,7 +204,7 @@ function parseCapture(value: unknown): C64CaptureMetadata {
     };
 }
 
-function parseSnapshot(value: unknown, version: 1 | 2 | 3 | 4 | 5): SavedSnapshot {
+function parseSnapshot(value: unknown, version: 1 | 2 | 3 | 4 | 5 | 6): SavedSnapshot {
     const snapshot = record(value, "Snapshot");
     const bytes = byteList(snapshot.bytes, "Snapshot bytes");
     const startAddress = address(snapshot.startAddress, "Snapshot start");
@@ -314,6 +321,7 @@ function parseLabel(value: unknown): C64AnalysisLabel {
         address: address(input.address, "Label address"),
         name: labelName(input.name),
         source,
+        review: parseReview(input.review, source === "vice" ? "static" : "user"),
     };
 
     if (kind === "address") {
@@ -350,6 +358,30 @@ function parseCorrection(value: unknown): C64AnalysisCorrection {
         bytes,
         description: text(correction.description, "Correction description", true),
     };
+}
+
+function parseReview(value: unknown, defaultEvidence: C64ReviewEvidence = "user"): C64AnalysisReview {
+    if (value === undefined) {
+        return defaultC64Review(defaultEvidence);
+    }
+    const review = record(value, "Review");
+    const statuses: readonly C64ReviewStatus[] = ["suggested", "reviewed", "confirmed", "rejected"];
+    const evidenceKinds: readonly C64ReviewEvidence[] = ["static", "dynamic", "user"];
+    const status = text(review.status, "Review status") as C64ReviewStatus;
+    const evidence = text(review.evidence, "Review evidence") as C64ReviewEvidence;
+    if (!statuses.includes(status) || !evidenceKinds.includes(evidence)) {
+        throw new Error("Invalid review status or evidence.");
+    }
+    const note = text(review.note, "Review note", true);
+    if (note.length > 4096) {
+        throw new Error("Review note must be at most 4096 characters.");
+    }
+    const verifiedSnapshotId =
+        review.verifiedSnapshotId === undefined ? undefined : text(review.verifiedSnapshotId, "Verified snapshot ID");
+    if (verifiedSnapshotId && status !== "confirmed") {
+        throw new Error("Only confirmed reviews may identify a verified snapshot.");
+    }
+    return { status, evidence, note, ...(verifiedSnapshotId ? { verifiedSnapshotId } : {}) };
 }
 
 function parseAnnotation(value: unknown): C64AnalysisAnnotation {
@@ -393,6 +425,7 @@ function parseAnnotation(value: unknown): C64AnalysisAnnotation {
         name: text(annotation.name, "Annotation name", true),
         description: text(annotation.description, "Annotation description", true),
         instructions,
+        review: parseReview(annotation.review),
     };
 }
 
@@ -745,7 +778,7 @@ export class C64AnalysisState {
         const label = this.labels[index];
         const nextName = labelName(name);
         this.requireAvailableLabelName(label.viewId, nextName, id);
-        this.labels[index] = { ...label, name: nextName, source: "user" };
+        this.labels[index] = { ...label, name: nextName, source: "user", review: defaultC64Review() };
         this.refreshGraphLabels(label.viewId);
     }
 
@@ -981,6 +1014,7 @@ export class C64AnalysisState {
             name,
             description,
             instructions: signatureReader(graph)(kind, block.start),
+            review: defaultC64Review(),
         };
         this.annotations.push(annotation);
         return structuredClone(annotation);
@@ -990,7 +1024,36 @@ export class C64AnalysisState {
         text(name, "Annotation name", true);
         text(description, "Annotation description", true);
         const index = this.annotationIndex(id);
-        this.annotations[index] = { ...this.annotations[index], name, description };
+        this.annotations[index] = {
+            ...this.annotations[index],
+            name,
+            description,
+            review: defaultC64Review(),
+        };
+    }
+
+    reviewAnnotation(
+        id: string,
+        graph: C64ControlFlowGraph,
+        status: C64ReviewStatus,
+        evidence: C64ReviewEvidence,
+        note = "",
+    ): void {
+        this.requireCurrentGraph(graph);
+        const index = this.annotationIndex(id);
+        if (this.annotations[index].viewId !== graph.viewId) {
+            throw new Error("Annotation belongs to a different view.");
+        }
+        if (
+            status === "confirmed" &&
+            this.matchAnnotations(graph).find((match) => match.annotation.id === id)?.address === undefined
+        ) {
+            throw new Error("Annotation cannot be confirmed without a matching code signature.");
+        }
+        this.annotations[index] = {
+            ...this.annotations[index],
+            review: this.parseReviewUpdate(status, evidence, note, graph.snapshotId),
+        };
     }
 
     reattachAnnotation(id: string, graph: C64ControlFlowGraph, targetAddress: number): void {
@@ -1004,6 +1067,7 @@ export class C64AnalysisState {
             snapshotId: graph.snapshotId,
             address: targetAddress,
             instructions: signatureReader(graph)(annotation.kind, block.start),
+            review: defaultC64Review(),
         };
     }
 
@@ -1035,7 +1099,7 @@ export class C64AnalysisState {
 
     serialize(): string {
         const state: SavedState = {
-            version: 5,
+            version: 6,
             programId: this.programId,
             snapshots: this.snapshots,
             userEntries: this.userEntries,
@@ -1055,7 +1119,8 @@ export class C64AnalysisState {
             state.version !== 2 &&
             state.version !== 3 &&
             state.version !== 4 &&
-            state.version !== 5
+            state.version !== 5 &&
+            state.version !== 6
         ) {
             throw new Error("Unsupported analysis state version.");
         }
@@ -1225,6 +1290,7 @@ export class C64AnalysisState {
             address: address(targetAddress, "Label address"),
             name: labelName(name),
             source,
+            review: defaultC64Review(source === "vice" ? "static" : "user"),
         };
         if (kind === "address") {
             return { ...base, kind };
@@ -1237,6 +1303,46 @@ export class C64AnalysisState {
             throw new Error("Code label must target a discovered instruction.");
         }
         return { ...base, kind, snapshotId: graph.snapshotId, instructions };
+    }
+
+    reviewLabel(
+        id: string,
+        graph: C64ControlFlowGraph,
+        status: C64ReviewStatus,
+        evidence: C64ReviewEvidence,
+        note = "",
+    ): void {
+        this.requireCurrentGraph(graph);
+        const index = this.labelIndex(id);
+        if (this.labels[index].viewId !== graph.viewId) {
+            throw new Error("Label belongs to a different view.");
+        }
+        if (
+            status === "confirmed" &&
+            this.labelMatchesFor(graph).find((match) => match.label.id === id)?.address === undefined
+        ) {
+            throw new Error("Label cannot be confirmed without a matching location or code signature.");
+        }
+        this.labels[index] = {
+            ...this.labels[index],
+            review: this.parseReviewUpdate(status, evidence, note, graph.snapshotId),
+        };
+        this.refreshGraphLabels(this.labels[index].viewId);
+    }
+
+    private parseReviewUpdate(
+        status: C64ReviewStatus,
+        evidence: C64ReviewEvidence,
+        note: string,
+        snapshotId: string,
+    ): C64AnalysisReview {
+        const review = parseReview({
+            status,
+            evidence,
+            note,
+            ...(status === "confirmed" ? { verifiedSnapshotId: snapshotId } : {}),
+        });
+        return review;
     }
 
     private requireAvailableLabelName(viewId: string, name: string, exceptId?: string): void {

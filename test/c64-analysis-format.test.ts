@@ -8,6 +8,39 @@ import {
 } from "../src/index.js";
 
 describe("C64 analysis text output", () => {
+    it("supports compact code-only listings with a routine index", () => {
+        const bytes = Uint8Array.of(0xa9, 0x01, 0x60, 0x41, 0x42);
+        const graph = buildC64ControlFlowGraph(new C6510Decoder(bytes, 0x1000), {
+            programId: "compact",
+            viewId: "ram",
+            entryPoints: [{ address: 0x1000, source: "user" }],
+        });
+        const text = formatC64ControlFlowGraph(graph, { codeOnly: true, includeRoutineIndex: true });
+
+        expect(text).toContain("Code-only export");
+        expect(text).toContain("Routine index (1 candidates)");
+        expect(text).toContain("$1000: blocks=1 instructions=2 callers=0");
+        expect(text).toContain("LDA #$01");
+        expect(text).not.toContain(".byte $41");
+        expect(text).not.toContain("$1003-$1004");
+    });
+
+    it("renders review status, evidence and verified snapshot in listings", () => {
+        const state = new C64AnalysisState("review");
+        const bytes = Uint8Array.of(0xa9, 0x01, 0x60);
+        const graph = state.analyze(new C6510Decoder(bytes, 0x1000), "ram", [{ address: 0x1000, source: "user" }]);
+        const label = state.addLabel(graph, 0x1000, "routine", "code");
+        state.reviewLabel(label.id, graph, "confirmed", "dynamic", "Breakpoint verified.");
+        state.addAnnotation(graph, "entry", 0x1000, "Purpose", "Copies state.");
+        const text = formatC64ControlFlowGraph(graph, { annotations: state.matchAnnotations(graph) });
+
+        expect(text).toContain("Review: suggested; evidence: user");
+        expect(text).toContain("routine:");
+        expect(text).toContain("Label approval status:");
+        expect(text).toContain(`routine [confirmed, dynamic]: Breakpoint verified.`);
+        expect(text).toContain(`Verified snapshot: ${graph.snapshotId}`);
+    });
+
     it("groups contiguous BASIC lines and splits their statements without repeating the heading", () => {
         const bytes = Uint8Array.of(
             0x0d,

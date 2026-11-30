@@ -49,9 +49,20 @@ export {
     type C64FlowEdge,
     type C64GraphDiagnostic,
     type C64GraphOptions,
+    type C64InterruptKind,
+    type C64InterruptVector,
     type C64MemoryReference,
     type C64ReferenceTarget,
 } from "./analysis-engine/c64-control-flow.js";
+export {
+    analyzeC64CodeInsights,
+    summarizeC64CodeInsights,
+    type C64CodeCaller,
+    type C64CodeInsight,
+    type C64CodeInsightSummary,
+    type C64InterruptProvenance,
+    type C64SelfModificationSite,
+} from "./analysis-engine/c64-code-insights.js";
 export {
     C64AnalysisState,
     type C64AnalysisAnnotation,
@@ -62,6 +73,7 @@ export {
     type C64DataSection,
     type C64DataSectionMatch,
 } from "./analysis-engine/c64-analysis-state.js";
+export type { C64AnalysisReview, C64ReviewEvidence, C64ReviewStatus } from "./analysis-engine/c64-analysis-review.js";
 export {
     C64AnalysisQueries,
     type C64QueryPage,

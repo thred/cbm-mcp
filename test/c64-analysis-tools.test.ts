@@ -455,6 +455,35 @@ describe("offline analysis MCP tools", () => {
         expect(label.id).toBeTruthy();
         expect(note.id).toBeTruthy();
         expect(data.id).toBeTruthy();
+        await edit({
+            action: "label_review",
+            id: label.id,
+            reviewStatus: "confirmed",
+            reviewEvidence: "dynamic",
+            reviewNote: "Breakpoint and writes observed.",
+        });
+        await edit({
+            action: "annotation_review",
+            id: note.id,
+            reviewStatus: "reviewed",
+            reviewEvidence: "static",
+            reviewNote: "Control flow inspected.",
+        });
+        const reviewSearch = await client.callTool({
+            name: "vice_analysis_search",
+            arguments: { snapshotId, kind: "label", text: "display_start" },
+        });
+        expect(JSON.parse(text(reviewSearch))).toMatchObject({
+            items: [
+                {
+                    id: label.id,
+                    reviewStatus: "confirmed",
+                    reviewEvidence: "dynamic",
+                    reviewNote: "Breakpoint and writes observed.",
+                    verifiedSnapshotId: snapshotId,
+                },
+            ],
+        });
         const result = await client.callTool({
             name: "vice_analysis_search",
             arguments: { snapshotId, kind: "data", text: "sprite" },
@@ -472,10 +501,28 @@ describe("offline analysis MCP tools", () => {
         expect(listing).toContain("not reassemblable source");
         expect(listing).toContain("display_start:");
         expect(listing).toContain("Initialize display");
+        expect(listing).toContain("Review: reviewed; evidence: static");
+        expect(listing).toContain("display_start [confirmed, dynamic]");
         expect(listing).toContain("Writes a color");
         expect(listing).toMatch(/; +Writes a color\n; +Another hint\n; +Final hint/);
         expect(listing).toContain("$1005-$1005 sprite [active]");
         expect(listing).toContain("Possible sprite data");
+        const compactPath = `${saved}.compact.asm`;
+        const compact = await client.callTool({
+            name: "vice_analysis_export",
+            arguments: {
+                snapshotId,
+                path: compactPath,
+                confirm: true,
+                codeOnly: true,
+                includeRoutineIndex: true,
+            },
+        });
+        expect(compact.isError, text(compact)).not.toBe(true);
+        const compactListing = await readFile(compactPath, "utf8");
+        expect(compactListing).toContain("Code-only export");
+        expect(compactListing).toContain("Routine index");
+        expect(compactListing).not.toContain("mixed;");
         expect(
             (
                 await client.callTool({
@@ -595,6 +642,26 @@ describe("offline analysis MCP tools", () => {
             limit: 2,
             nextOffset: 2,
             items: [{ kind: "block" }, { kind: "instruction" }],
+        });
+        const insights = await client.callTool({
+            name: "vice_analysis_insights",
+            arguments: { snapshotId: summary.snapshotId, start: 4096, end: 4096 },
+        });
+        expect(JSON.parse(text(insights))).toMatchObject({
+            snapshotId: summary.snapshotId,
+            total: 1,
+            items: [
+                {
+                    address: 4096,
+                    sources: ["user"],
+                    staticCallSites: 0,
+                    basicSysCallSites: 0,
+                    interrupts: [],
+                },
+            ],
+        });
+        expect(JSON.parse(text(await client.callTool({ name: "vice_analysis_status", arguments: {} })))).toMatchObject({
+            codeAnalysis: { routines: 1, staticCallSites: 0, dynamicExecutionCounts: null },
         });
         expect(execute).not.toHaveBeenCalled();
     });

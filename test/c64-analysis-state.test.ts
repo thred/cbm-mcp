@@ -291,7 +291,7 @@ describe("persistent C64 analysis state", () => {
             state.addAnnotation(graph, "block", 0x1000, "Initialization", "Sets state.");
             await state.save(file);
             const serialized = JSON.parse(await readFile(file, "utf8"));
-            expect(serialized.version).toBe(5);
+            expect(serialized.version).toBe(6);
             expect(await readdir(directory)).toEqual(["state.json"]);
             const restored = await C64AnalysisState.load(file);
             const restoredGraph = restored.restoreGraph("ram");
@@ -307,6 +307,60 @@ describe("persistent C64 analysis state", () => {
             await unlink(file);
             await rmdir(directory);
         }
+    });
+
+    it("persists independent label and annotation review decisions", () => {
+        const state = new C64AnalysisState("review");
+        const graph = analyze(state);
+        const label = state.addLabel(graph, 0x1000, "candidate", "code");
+        const annotation = state.addAnnotation(graph, "entry", 0x1000, "Candidate purpose", "");
+
+        state.reviewLabel(label.id, graph, "confirmed", "dynamic", "Observed calls and writes.");
+        state.reviewAnnotation(annotation.id, graph, "reviewed", "static", "Control flow inspected.");
+
+        const restored = C64AnalysisState.deserialize(state.serialize());
+        const restoredGraph = restored.restoreGraph("ram");
+        expect(restored.matchLabels(restoredGraph)[0].label.review).toEqual({
+            status: "confirmed",
+            evidence: "dynamic",
+            note: "Observed calls and writes.",
+            verifiedSnapshotId: graph.snapshotId,
+        });
+        expect(restored.matchAnnotations(restoredGraph)[0].annotation.review).toEqual({
+            status: "reviewed",
+            evidence: "static",
+            note: "Control flow inspected.",
+        });
+
+        restored.renameLabel(label.id, "renamed");
+        restored.updateAnnotation(annotation.id, "Changed purpose", "New interpretation.");
+        const renamedGraph = restored.restoreGraph("ram");
+        expect(restored.matchLabels(renamedGraph)[0].label.review).toMatchObject({ status: "suggested" });
+        expect(restored.matchAnnotations(renamedGraph)[0].annotation.review).toMatchObject({ status: "suggested" });
+    });
+
+    it("reads pre-review state metadata as suggestions", () => {
+        const state = new C64AnalysisState("legacy");
+        const graph = analyze(state);
+        state.addLabel(graph, 0x1000, "legacy", "code");
+        state.addAnnotation(graph, "entry", 0x1000, "Legacy", "");
+        const saved = JSON.parse(state.serialize());
+        for (const item of [...saved.labels, ...saved.annotations]) {
+            delete item.review;
+        }
+        const restored = C64AnalysisState.deserialize(JSON.stringify(saved));
+        const restoredGraph = restored.restoreGraph("ram");
+        expect(restored.matchLabels(restoredGraph)[0].label.review).toMatchObject({ status: "suggested" });
+        expect(restored.matchAnnotations(restoredGraph)[0].annotation.review).toMatchObject({
+            status: "suggested",
+        });
+        saved.labels[0].source = "vice";
+        delete saved.labels[0].review;
+        const restoredVice = C64AnalysisState.deserialize(JSON.stringify(saved));
+        expect(restoredVice.matchLabels(restoredVice.restoreGraph("ram"))[0].label.review).toMatchObject({
+            status: "suggested",
+            evidence: "static",
+        });
     });
 
     it("rejects malformed or duplicate persisted state and stale graphs", () => {

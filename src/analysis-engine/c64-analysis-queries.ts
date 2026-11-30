@@ -1,8 +1,10 @@
 import type { C64AnalysisCorrection, C64AnnotationMatch, C64DataSectionMatch } from "./c64-analysis-state.js";
 import { formatC64BasicLine } from "./c64-basic-program.js";
+import { analyzeC64CodeInsights, summarizeC64CodeInsights, type C64CodeInsight } from "./c64-code-insights.js";
 import type { C64ControlFlowGraph, C64MemoryReference } from "./c64-control-flow.js";
 import type { C64BankingContext, C64MappedView } from "./c64-system-annotations.js";
 import { formatC6510Instruction } from "./c6510-decoder.js";
+import { resolveC64Review, type C64ReviewEvidence, type C64ReviewStatus } from "./c64-analysis-review.js";
 
 export interface C64QueryPage<T> {
     readonly programId: string;
@@ -49,6 +51,10 @@ export interface C64SearchItem {
     readonly id?: string;
     readonly end?: number;
     readonly dataType?: string;
+    readonly reviewStatus?: C64ReviewStatus;
+    readonly reviewEvidence?: C64ReviewEvidence;
+    readonly reviewNote?: string;
+    readonly verifiedSnapshotId?: string;
 }
 
 export type C64ReferenceItem =
@@ -209,6 +215,10 @@ export class C64AnalysisQueries {
                     | "id"
                     | "end"
                     | "dataType"
+                    | "reviewStatus"
+                    | "reviewEvidence"
+                    | "reviewNote"
+                    | "verifiedSnapshotId"
                 >
             > = {},
             searchable = value,
@@ -252,10 +262,18 @@ export class C64AnalysisQueries {
         if (!options.kind || options.kind === "label") {
             for (const match of this.graph.labelMatches) {
                 if (match.label.viewId === this.graph.viewId) {
+                    const review = resolveC64Review(
+                        match.label.review,
+                        match.label.source === "vice" ? "static" : "user",
+                    );
                     add("label", match.address ?? match.label.address, match.label.name, {
                         status: match.status,
                         source: match.label.source,
                         id: match.label.id,
+                        reviewStatus: review.status,
+                        reviewEvidence: review.evidence,
+                        reviewNote: review.note,
+                        verifiedSnapshotId: review.verifiedSnapshotId,
                     });
                 }
             }
@@ -267,11 +285,20 @@ export class C64AnalysisQueries {
         if (!options.kind || options.kind === "annotation") {
             for (const match of this.annotations) {
                 if (match.annotation.viewId === this.graph.viewId) {
+                    const review = resolveC64Review(match.annotation.review);
                     add(
                         "annotation",
                         match.address ?? match.annotation.address,
                         `${match.annotation.name}: ${match.annotation.description}`,
-                        { status: match.status, source: "user", id: match.annotation.id },
+                        {
+                            status: match.status,
+                            source: "user",
+                            id: match.annotation.id,
+                            reviewStatus: review.status,
+                            reviewEvidence: review.evidence,
+                            reviewNote: review.note,
+                            verifiedSnapshotId: review.verifiedSnapshotId,
+                        },
                     );
                 }
             }
@@ -494,6 +521,31 @@ export class C64AnalysisQueries {
         filtered.sort((a, b) => from(a) - from(b) || a.kind.localeCompare(b.kind));
 
         return page(this.graph, filtered, options);
+    }
+
+    insights(
+        options: C64QueryPagination & {
+            readonly start?: number;
+            readonly end?: number;
+        } = {},
+    ): C64QueryPage<C64CodeInsight> {
+        const start = options.start ?? 0;
+        const end = options.end ?? 0xffff;
+        address(start, "Insight start");
+        address(end, "Insight end");
+        if (start > end) {
+            throw new RangeError("Insight start must not exceed end.");
+        }
+        const items = analyzeC64CodeInsights(this.graph).filter((item) => item.address >= start && item.address <= end);
+        return page(this.graph, items, options);
+    }
+
+    insightsSummary() {
+        return {
+            ...summarizeC64CodeInsights(analyzeC64CodeInsights(this.graph)),
+            evidence: "static-candidates" as const,
+            dynamicExecutionCounts: null,
+        };
     }
 
     routine(entry: number, options: C64QueryPagination = {}): C64QueryPage<C64RoutineItem> {

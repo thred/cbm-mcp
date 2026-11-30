@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { buildC64ControlFlowGraph, C6510Decoder, type C64EntryPoint } from "../src/index.js";
+import { buildC64ControlFlowGraph, C64_PRG_DEFAULT_BANKING, C6510Decoder, type C64EntryPoint } from "../src/index.js";
 
 function graph(bytes: number[], entryPoints: C64EntryPoint[] = [{ address: 0x1000, source: "user" }]) {
     return buildC64ControlFlowGraph(new C6510Decoder(Uint8Array.from(bytes), 0x1000, { includeIllegalOpcodes: true }), {
@@ -10,6 +10,24 @@ function graph(bytes: number[], entryPoints: C64EntryPoint[] = [{ address: 0x100
 }
 
 describe("C64 control-flow graph", () => {
+    it("does not decode RAM beneath a ROM as a vector handler", () => {
+        const bytes = new Uint8Array(65536);
+        bytes.set([0x31, 0xea], 0x0314);
+        bytes.set([0xea, 0x60], 0xea31);
+        const result = buildC64ControlFlowGraph(new C6510Decoder(bytes, 0), {
+            programId: "mapped-vector",
+            viewId: "vice:c64:C:ram",
+            entryPoints: [],
+            banking: C64_PRG_DEFAULT_BANKING,
+        });
+
+        expect(result.interruptVectors).toContainEqual(
+            expect.objectContaining({ interrupt: "irq", handlerAddress: 0xea31, handlerCaptured: false }),
+        );
+        expect(result.entryPoints).not.toContainEqual({ address: 0xea31, source: "vector" });
+        expect(result.instructions).not.toContainEqual(expect.objectContaining({ address: 0xea31 }));
+    });
+
     it("treats undocumented bytes as data evidence by default", () => {
         const result = buildC64ControlFlowGraph(new C6510Decoder(Uint8Array.of(0xea, 0x02, 0x60), 0x1000), {
             programId: "default",

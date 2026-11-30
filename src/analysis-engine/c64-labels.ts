@@ -1,3 +1,5 @@
+import type { C64AnalysisReview } from "./c64-analysis-review.js";
+
 export type C64LabelSource = "user" | "vice";
 export type C64LabelKind = "address" | "code";
 
@@ -7,6 +9,7 @@ interface C64LabelBase {
     readonly address: number;
     readonly name: string;
     readonly source: C64LabelSource;
+    readonly review?: C64AnalysisReview;
 }
 
 export type C64AnalysisLabel =

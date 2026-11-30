@@ -3,6 +3,8 @@ import { createC64SymbolTable } from "./c64-automatic-labels.js";
 import { formatC64BasicLine, type C64BasicLine } from "./c64-basic-program.js";
 import type { C64BasicBlock, C64ControlFlowGraph } from "./c64-control-flow.js";
 import type { C64MemoryRegion } from "./c64-memory-classification.js";
+import { resolveC64Review } from "./c64-analysis-review.js";
+import { analyzeC64CodeInsights } from "./c64-code-insights.js";
 import { formatC6510Instruction, type C6510Instruction } from "./c6510-decoder.js";
 
 export interface C64AnalysisFormatOptions {
@@ -11,6 +13,8 @@ export interface C64AnalysisFormatOptions {
     readonly systemAnnotationDetails?: boolean;
     readonly includeLowMemoryData?: boolean;
     readonly includeUnused?: boolean;
+    readonly codeOnly?: boolean;
+    readonly includeRoutineIndex?: boolean;
 }
 
 function hex(value: number, width = 4): string {
@@ -62,6 +66,34 @@ export function formatC64ControlFlowGraph(graph: C64ControlFlowGraph, options: C
 
     if (symbols.automaticLabels.some((label) => label.kind === "kernal" || label.kind === "basic")) {
         lines.push("; ROM-derived names require compatible ROMs and the inferred mapping.");
+    }
+
+    if (options.codeOnly) {
+        lines.push(
+            "; Code-only export: raw data and BASIC listings are omitted; use the full export for captured bytes.",
+        );
+    }
+
+    if (options.includeRoutineIndex) {
+        const insights = analyzeC64CodeInsights(graph);
+        lines.push("", `; Routine index (${insights.length} candidates):`);
+        for (const insight of insights) {
+            const userNames = (symbols.userLabels.get(insight.address) ?? []).filter((name) =>
+                /^[.]?[A-Za-z_]/.test(name),
+            );
+            const name = userNames[0] ? ` ${userNames[0]}` : "";
+            const interrupts =
+                insight.interrupts.length > 0
+                    ? ` interrupt=${[...new Set(insight.interrupts.map((item) => item.interrupt))].join("+")}`
+                    : "";
+            const writes =
+                insight.selfModification.direct +
+                insight.selfModification.possible +
+                insight.selfModification.unresolved;
+            lines.push(
+                `; ${hex(insight.address)}${name}: blocks=${insight.blockCount} instructions=${insight.instructionCount} callers=${insight.staticCallSites + insight.basicSysCallSites}${interrupts}${writes > 0 ? ` write-sites=${writes}` : ""}`,
+            );
+        }
     }
 
     const entries = new Map<number, string[]>();
@@ -154,7 +186,7 @@ export function formatC64ControlFlowGraph(graph: C64ControlFlowGraph, options: C
     const basicCoverage = new Uint8Array(graph.endAddressExclusive - graph.startAddress);
     const basicAddresses = new Set<number>();
 
-    for (const program of graph.basicPrograms) {
+    for (const program of options.codeOnly ? [] : graph.basicPrograms) {
         const overlapsCode = graph.instructions.some(
             (instruction) =>
                 instruction.address < program.endAddressExclusive &&
@@ -192,7 +224,7 @@ export function formatC64ControlFlowGraph(graph: C64ControlFlowGraph, options: C
         basicAddresses.add(address);
     }
 
-    const dataRegions = graph.memoryRegions.filter((region) => region.kind !== "code");
+    const dataRegions = options.codeOnly ? [] : graph.memoryRegions.filter((region) => region.kind !== "code");
 
     let omittedLowMemory = false;
 
@@ -315,14 +347,22 @@ export function formatC64ControlFlowGraph(graph: C64ControlFlowGraph, options: C
             lines.push("", `; ${hex(block.start)}${entry ? ` (entry: ${entry.sort().join(", ")})` : ""}`);
 
             for (const match of annotations.get(block.start) ?? []) {
+                const review = resolveC64Review(match.annotation.review);
                 lines.push(
                     `; ${match.annotation.kind} annotation [${match.status}]: ${match.annotation.name.replace(/[\r\n]/g, " ")}`,
                 );
+                lines.push(`;   Review: ${review.status}; evidence: ${review.evidence}`);
 
                 for (const line of match.annotation.description.split(/\r\n|[\r\n]/)) {
                     if (line) {
                         lines.push(`;   ${line}`);
                     }
+                }
+                if (review.note) {
+                    lines.push(`;   Review: ${review.note.replace(/[\r\n]/g, " ")}`);
+                }
+                if (review.verifiedSnapshotId) {
+                    lines.push(`;   Verified snapshot: ${review.verifiedSnapshotId}`);
                 }
             }
         } else if (previousBlock !== block) {
@@ -422,6 +462,25 @@ export function formatC64ControlFlowGraph(graph: C64ControlFlowGraph, options: C
         for (const match of review) {
             const candidate = match.address === undefined ? "" : ` -> ${hex(match.address)}`;
             lines.push(`; ${match.label.name} [${match.status}]: ${hex(match.label.address)}${candidate}`);
+        }
+    }
+
+    const reviewedLabels = graph.labelMatches.filter(
+        (match) =>
+            match.label.viewId === graph.viewId &&
+            resolveC64Review(match.label.review, match.label.source === "vice" ? "static" : "user").status !==
+                "suggested",
+    );
+    if (reviewedLabels.length > 0) {
+        lines.push("", "; Label approval status:");
+        for (const match of reviewedLabels) {
+            const labelReview = resolveC64Review(match.label.review, match.label.source === "vice" ? "static" : "user");
+            lines.push(
+                `; ${match.label.name} [${labelReview.status}, ${labelReview.evidence}]${labelReview.note ? `: ${labelReview.note.replace(/[\r\n]/g, " ")}` : ""}`,
+            );
+            if (labelReview.verifiedSnapshotId) {
+                lines.push(`;   Verified snapshot: ${labelReview.verifiedSnapshotId}`);
+            }
         }
     }
 

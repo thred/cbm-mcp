@@ -41,6 +41,85 @@ function fixture() {
 }
 
 describe("bounded analysis queries", () => {
+    it("summarizes callers, interrupt provenance and direct writes to discovered code", () => {
+        const bytes = new Uint8Array(65536);
+        bytes.set([0x00, 0x20], 0x0314);
+        bytes.set([0x20, 0x10, 0x10, 0x60], 0x1000);
+        bytes.set([0xa9, 0x00, 0x8d, 0x15, 0x10, 0x60], 0x1010);
+        bytes.set([0x20, 0x10, 0x10, 0x40], 0x2000);
+        const state = new C64AnalysisState("insights");
+        const graph = state.analyze(
+            new C6510Decoder(bytes, 0),
+            "vice:c64:C:ram",
+            [{ address: 0x1000, source: "user" }],
+            C64_PRG_DEFAULT_BANKING,
+        );
+        const queries = new C64AnalysisQueries(graph);
+        const result = queries.insights({ start: 0x1010, end: 0x1010 });
+
+        expect(result.items).toEqual([
+            expect.objectContaining({
+                address: 0x1010,
+                sources: ["call"],
+                staticCallSites: 2,
+                basicSysCallSites: 0,
+                callers: [
+                    { from: 0x1000, edge: "call" },
+                    { from: 0x2000, edge: "call" },
+                ],
+                interrupts: [
+                    expect.objectContaining({
+                        interrupt: "irq",
+                        vectorAddress: 0x0314,
+                        handlerAddress: 0x2000,
+                        path: [0x2000, 0x1010],
+                    }),
+                ],
+                selfModification: {
+                    direct: 1,
+                    possible: 0,
+                    unresolved: 0,
+                    sites: [
+                        {
+                            from: 0x1012,
+                            match: "direct",
+                            target: { kind: "direct", address: 0x1015 },
+                            affectedInstructions: [0x1015],
+                        },
+                    ],
+                    sitesTruncated: false,
+                },
+            }),
+        ]);
+        expect(queries.insightsSummary()).toMatchObject({
+            routines: 3,
+            interruptRoutines: 2,
+            selfModifyingRoutines: 1,
+            staticCallSites: 2,
+            dynamicExecutionCounts: null,
+        });
+    });
+
+    it("retains interrupt provenance through code shared with a non-interrupt entry", () => {
+        const bytes = new Uint8Array(65536);
+        bytes.set([0x00, 0x10], 0x0314);
+        bytes.set([0x4c, 0x20, 0x10], 0x1000);
+        bytes.set([0x20, 0x00, 0x20, 0x60], 0x1020);
+        bytes.set([0x4c, 0x20, 0x10], 0x1100);
+        bytes.set([0x60], 0x2000);
+        const graph = new C64AnalysisState("shared").analyze(
+            new C6510Decoder(bytes, 0),
+            "vice:c64:C:ram",
+            [{ address: 0x1100, source: "user" }],
+            C64_PRG_DEFAULT_BANKING,
+        );
+        const routine = new C64AnalysisQueries(graph).insights({ start: 0x2000, end: 0x2000 }).items[0];
+
+        expect(routine.interrupts).toEqual([
+            expect.objectContaining({ interrupt: "irq", handlerAddress: 0x1000, path: [0x1000, 0x2000] }),
+        ]);
+    });
+
     it("reports unofficial opcodes and conservatively treats unstable store addresses as unresolved", () => {
         const state = new C64AnalysisState("unstable");
         const graph = state.analyze(

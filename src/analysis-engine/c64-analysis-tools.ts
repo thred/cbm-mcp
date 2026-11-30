@@ -13,6 +13,7 @@ import { C64Prg } from "./c64-prg.js";
 import { C64_PRG_DEFAULT_BANKING, c64PossibleMemoryViews } from "./c64-system-annotations.js";
 import { C6510Decoder } from "./c6510-decoder.js";
 import type { MonitorClient } from "../vice/monitor-client.js";
+import type { C64ReviewEvidence, C64ReviewStatus } from "./c64-analysis-review.js";
 
 const addressSchema = { type: "integer", minimum: 0, maximum: 65535, description: "Decimal 16-bit address." };
 const pagination = {
@@ -135,6 +136,7 @@ export function createC64AnalysisTools(monitor: MonitorClient): McpTool[] {
                               captureMetadata: current.state.captureMetadata(current.graph.viewId),
                               instructions: current.graph.instructions.length,
                               blocks: current.graph.blocks.length,
+                              codeAnalysis: current.queries.insightsSummary(),
                               identityVerified: false,
                           }
                         : { active: false },
@@ -287,6 +289,7 @@ export function createC64AnalysisTools(monitor: MonitorClient): McpTool[] {
                     includeIllegalOpcodes: graph.includeIllegalOpcodes,
                     pcSeeded: views.length === 1 && views[0] === "ram",
                     codeComparison,
+                    codeAnalysis: new C64AnalysisQueries(graph).insightsSummary(),
                     evidence: "static-candidates",
                     note: "RAM snapshot only. Resume was sent, not execution-acknowledged. Mapping, execution and code/data classifications remain uncertain.",
                 });
@@ -420,6 +423,7 @@ export function createC64AnalysisTools(monitor: MonitorClient): McpTool[] {
                     ),
                     banking: graph.banking,
                     includeIllegalOpcodes: graph.includeIllegalOpcodes,
+                    codeAnalysis: new C64AnalysisQueries(graph).insightsSummary(),
                     evidence: "static-candidates",
                     captureMetadata: state.captureMetadata(graph.viewId),
                     note: "Execution, mapping and code/data classifications are not proven. Packed or self-modifying programs may require a later memory capture.",
@@ -578,6 +582,29 @@ export function createC64AnalysisTools(monitor: MonitorClient): McpTool[] {
             },
         },
         {
+            name: "vice_analysis_insights",
+            description:
+                "Summarize discovered routines with static callers, call-site counts, interrupt provenance and writes that may modify candidate code. Dynamic execution counts are not available.",
+            inputSchema: {
+                type: "object",
+                properties: {
+                    snapshotId: snapshot,
+                    start: addressSchema,
+                    end: addressSchema,
+                    ...pagination,
+                },
+                required: ["snapshotId"],
+                additionalProperties: false,
+            },
+            annotations: { readOnlyHint: true },
+            run: async (args) => {
+                const { queries } = getCurrent(args);
+                const start = args.start === undefined ? undefined : McpUtils.integer(args, "start", 0, 65535);
+                const end = args.end === undefined ? undefined : McpUtils.integer(args, "end", 0, 65535);
+                return JSON.stringify(queries.insights({ ...pageArguments(args), start, end }));
+            },
+        },
+        {
             name: "vice_analysis_edit",
             description:
                 "Edit session analysis knowledge, not VICE: labels, block/entry notes, typed data, entry points, data exclusions and unofficial opcode decoding. Enabling unofficial opcodes can make data look like code. Changes require an explicit save to persist.",
@@ -592,10 +619,12 @@ export function createC64AnalysisTools(monitor: MonitorClient): McpTool[] {
                             "label_rename",
                             "label_reattach",
                             "label_remove",
+                            "label_review",
                             "annotation_add",
                             "annotation_update",
                             "annotation_reattach",
                             "annotation_remove",
+                            "annotation_review",
                             "data_add",
                             "data_update",
                             "data_reattach",
@@ -615,6 +644,12 @@ export function createC64AnalysisTools(monitor: MonitorClient): McpTool[] {
                     description: { type: "string", maxLength: 4096 },
                     labelKind: { type: "string", enum: ["address", "code"] },
                     annotationKind: { type: "string", enum: ["block", "entry"] },
+                    reviewStatus: {
+                        type: "string",
+                        enum: ["suggested", "reviewed", "confirmed", "rejected"],
+                    },
+                    reviewEvidence: { type: "string", enum: ["static", "dynamic", "user"] },
+                    reviewNote: { type: "string", maxLength: 4096 },
                     dataType: {
                         type: "string",
                         minLength: 1,
@@ -637,10 +672,12 @@ export function createC64AnalysisTools(monitor: MonitorClient): McpTool[] {
                     "label_rename",
                     "label_reattach",
                     "label_remove",
+                    "label_review",
                     "annotation_add",
                     "annotation_update",
                     "annotation_reattach",
                     "annotation_remove",
+                    "annotation_review",
                     "data_add",
                     "data_update",
                     "data_reattach",
@@ -656,10 +693,12 @@ export function createC64AnalysisTools(monitor: MonitorClient): McpTool[] {
                     label_rename: ["id", "name"],
                     label_reattach: ["id", "address", "labelKind"],
                     label_remove: ["id"],
+                    label_review: ["id", "reviewStatus", "reviewEvidence", "reviewNote"],
                     annotation_add: ["address", "name", "description", "annotationKind"],
                     annotation_update: ["id", "name", "description"],
                     annotation_reattach: ["id", "address"],
                     annotation_remove: ["id"],
+                    annotation_review: ["id", "reviewStatus", "reviewEvidence", "reviewNote"],
                     data_add: ["start", "end", "dataType", "description"],
                     data_update: ["id", "dataType", "description"],
                     data_reattach: ["id", "start", "end"],
@@ -697,6 +736,28 @@ export function createC64AnalysisTools(monitor: MonitorClient): McpTool[] {
                     args.labelKind === undefined
                         ? undefined
                         : (McpUtils.choice(args, "labelKind", ["address", "code"]) as "address" | "code");
+                const reviewStatus = () =>
+                    McpUtils.choice(args, "reviewStatus", [
+                        "suggested",
+                        "reviewed",
+                        "confirmed",
+                        "rejected",
+                    ]) as C64ReviewStatus;
+                const reviewEvidence = () =>
+                    McpUtils.choice(args, "reviewEvidence", ["static", "dynamic", "user"]) as C64ReviewEvidence;
+                const reviewNote = () => {
+                    if (args.reviewNote === undefined) {
+                        return "";
+                    }
+                    if (
+                        typeof args.reviewNote !== "string" ||
+                        args.reviewNote.length > 4096 ||
+                        args.reviewNote.includes("\0")
+                    ) {
+                        throw new Error("reviewNote must be a string of at most 4096 characters without NUL.");
+                    }
+                    return args.reviewNote;
+                };
                 const state = C64AnalysisState.deserialize(prior.state.serialize());
                 const graph = state.restoreGraph(prior.graph.viewId);
                 let resultId: string | undefined;
@@ -715,6 +776,10 @@ export function createC64AnalysisTools(monitor: MonitorClient): McpTool[] {
                     case "label_remove":
                         resultId = id();
                         state.removeLabel(resultId);
+                        break;
+                    case "label_review":
+                        resultId = id();
+                        state.reviewLabel(resultId, graph, reviewStatus(), reviewEvidence(), reviewNote());
                         break;
                     case "annotation_add":
                         resultId = state.addAnnotation(
@@ -736,6 +801,10 @@ export function createC64AnalysisTools(monitor: MonitorClient): McpTool[] {
                     case "annotation_remove":
                         resultId = id();
                         state.removeAnnotation(resultId);
+                        break;
+                    case "annotation_review":
+                        resultId = id();
+                        state.reviewAnnotation(resultId, graph, reviewStatus(), reviewEvidence(), reviewNote());
                         break;
                     case "data_add":
                         resultId = state.addDataSection(
@@ -809,6 +878,16 @@ export function createC64AnalysisTools(monitor: MonitorClient): McpTool[] {
                                   description: "Include raw zero-page and stack-page data.",
                               },
                               includeUnused: { type: "boolean", description: "Include user-marked unused ranges." },
+                              codeOnly: {
+                                  type: "boolean",
+                                  description:
+                                      "Omit raw data and BASIC listings to produce a compact code-focused export.",
+                              },
+                              includeRoutineIndex: {
+                                  type: "boolean",
+                                  description:
+                                      "Include a summary index of discovered routines, callers, interrupts and possible writes to code.",
+                              },
                           }
                         : {}),
                 },
@@ -824,7 +903,10 @@ export function createC64AnalysisTools(monitor: MonitorClient): McpTool[] {
                 const overwrite = optionalBoolean(args, "overwrite", false);
                 if (
                     action === "save" &&
-                    (args.includeLowMemoryData !== undefined || args.includeUnused !== undefined)
+                    (args.includeLowMemoryData !== undefined ||
+                        args.includeUnused !== undefined ||
+                        args.codeOnly !== undefined ||
+                        args.includeRoutineIndex !== undefined)
                 ) {
                     throw new Error("Listing options apply only to export.");
                 }
@@ -838,6 +920,8 @@ export function createC64AnalysisTools(monitor: MonitorClient): McpTool[] {
                                   dataSections: state.dataSectionStatuses(graph),
                                   includeLowMemoryData: optionalBoolean(args, "includeLowMemoryData", false),
                                   includeUnused: optionalBoolean(args, "includeUnused", false),
+                                  codeOnly: optionalBoolean(args, "codeOnly", false),
+                                  includeRoutineIndex: optionalBoolean(args, "includeRoutineIndex", true),
                               },
                           )}\n`;
                 await writeAnalysisFile(path, content, overwrite);

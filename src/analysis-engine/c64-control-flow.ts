@@ -3,6 +3,7 @@ import { formatC64ControlFlowGraph } from "./c64-analysis-format.js";
 import { C6510Decoder, type C6510Instruction, type C6510Operand } from "./c6510-decoder.js";
 import {
     analyzeC64SystemAnnotations,
+    c64PossibleMemoryViews,
     validateC64BankingContext,
     type C64BankingContext,
     type C64MappedView,
@@ -18,6 +19,17 @@ export type C64EntryPointSource = "user" | "basic-sys" | "observed" | "vector" |
 export interface C64EntryPoint {
     readonly address: number;
     readonly source: C64EntryPointSource;
+}
+
+export type C64InterruptKind = "irq" | "brk" | "nmi";
+
+export interface C64InterruptVector {
+    readonly interrupt: C64InterruptKind;
+    readonly vectorAddress: number;
+    readonly handlerAddress: number;
+    readonly handlerCaptured: boolean;
+    readonly certainty: "conventional";
+    readonly evidence: "static";
 }
 
 export interface C64ExcludedRange {
@@ -123,6 +135,7 @@ export class C64ControlFlowGraph {
         readonly memoryRegions: readonly C64MemoryRegion[],
         readonly basicPrograms: readonly C64BasicProgram[] = [],
         readonly includeIllegalOpcodes: boolean = false,
+        readonly interruptVectors: readonly C64InterruptVector[] = [],
     ) {
         this.banking = validateC64BankingContext(banking);
         const analysis = analyzeC64SystemAnnotations(this, initialEntryPoints, this.banking);
@@ -290,6 +303,37 @@ function instructionReferences(instruction: C6510Instruction): C64MemoryReferenc
     return references;
 }
 
+function conventionalInterruptVectors(
+    decoder: C6510Decoder,
+    viewId: string,
+    banking: C64BankingContext,
+): C64InterruptVector[] {
+    if (viewId !== "vice:c64:C:ram" || decoder.startAddress !== 0 || decoder.endAddressExclusive !== 0x10000) {
+        return [];
+    }
+    const bytes = decoder.getBytes();
+    const definitions = [
+        { interrupt: "irq", vectorAddress: 0x0314 },
+        { interrupt: "brk", vectorAddress: 0x0316 },
+        { interrupt: "nmi", vectorAddress: 0x0318 },
+    ] as const;
+    return definitions
+        .map(({ interrupt, vectorAddress }) => {
+            const handlerAddress = bytes[vectorAddress] | (bytes[vectorAddress + 1] << 8);
+            const handlerViews = c64PossibleMemoryViews(handlerAddress, "read", banking);
+            return {
+                interrupt,
+                vectorAddress,
+                handlerAddress,
+                handlerCaptured:
+                    isCaptured(decoder, handlerAddress) && handlerViews.length === 1 && handlerViews[0] === "ram",
+                certainty: "conventional" as const,
+                evidence: "static" as const,
+            };
+        })
+        .filter((vector) => vector.handlerAddress !== 0);
+}
+
 /**
  * Discover candidate code in one captured view. Static edges do not prove execution.
  */
@@ -321,6 +365,11 @@ export function buildC64ControlFlowGraph(decoder: C6510Decoder, options: C64Grap
     const instructions = new Map<number, C6510Instruction>();
     const edges: C64FlowEdge[] = [];
     const references: C64MemoryReference[] = [];
+    const interruptVectors = conventionalInterruptVectors(
+        decoder,
+        options.viewId,
+        options.banking ?? { cartridge: "unknown" },
+    );
     const addEntry = (entry: C64EntryPoint) => {
         entries.set(`${entry.address}:${entry.source}`, { address: entry.address, source: entry.source });
         leaders.add(entry.address);
@@ -328,6 +377,11 @@ export function buildC64ControlFlowGraph(decoder: C6510Decoder, options: C64Grap
     };
     for (const entry of options.entryPoints) {
         addEntry(entry);
+    }
+    for (const vector of interruptVectors) {
+        if (vector.handlerCaptured) {
+            addEntry({ address: vector.handlerAddress, source: "vector" });
+        }
     }
     const addEdge = (from: number, kind: C64FlowEdge["kind"], target?: number) => {
         const edge: C64FlowEdge =
@@ -544,5 +598,6 @@ export function buildC64ControlFlowGraph(decoder: C6510Decoder, options: C64Grap
         ),
         basicPrograms,
         decoder.includeIllegalOpcodes,
+        interruptVectors,
     );
 }

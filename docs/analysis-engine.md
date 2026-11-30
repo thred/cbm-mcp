@@ -792,6 +792,28 @@ authorized. Save files include captured memory and notes and can be restored
 with `vice_analysis_create` and the saved `viewId`. Export includes current
 labels, block/routine names and hints, and active or stale data sections in a
 human-readable listing. It is not reassemblable source.
+
+Exports can be focused with `codeOnly: true`, which omits raw data and BASIC
+listings while retaining every discovered instruction. The default
+`includeRoutineIndex: true` adds a compact front matter table containing
+routine address, code-label name, block and instruction counts, static caller
+count, interrupt provenance and the number of possible self-modification write
+sites. Set `includeRoutineIndex: false` for a traditional disassembly-only
+layout. Full exports remain the default and are useful when reviewing captured
+bytes outside discovered code.
+
+Labels and annotations carry an independent review record. New items start as
+`suggested`; use `vice_analysis_edit` actions `label_review` or
+`annotation_review` with `reviewStatus` (`suggested`, `reviewed`, `confirmed` or
+`rejected`), `reviewEvidence` (`static`, `dynamic` or `user`) and an optional
+`reviewNote`. A `confirmed` item is bound to the current `snapshotId`; it must
+still have a matching address or reconciled code signature. This verified
+snapshot is evidence about that review, not a guarantee that a later capture is
+identical. Search results and readable exports include review status, evidence,
+note and verified snapshot. Review metadata survives state save/restore and
+recapture while the existing label or annotation reconciliation rules remain
+in force.
+
 Consecutive BASIC lines share a candidate heading. Statement separators outside
 strings and `REM` are split across indented lines; indentation after `IF ...
 THEN` reflects that the rest of the original BASIC line is conditional.
@@ -803,6 +825,7 @@ addresses in MCP JSON:
 {"snapshotId":"<id>","text":"entry","kind":"entry","limit":25}
 {"snapshotId":"<id>","start":53280,"end":53280,"includeUnresolved":true}
 {"snapshotId":"<id>","entry":4096,"limit":25}
+{"snapshotId":"<id>","start":0,"end":65535,"limit":25}
 ```
 
 Queries return `programId`, `viewId`, `snapshotId`, capture bounds, banking,
@@ -835,6 +858,29 @@ stopping at other entry points and not following calls. It reports exits,
 including unresolved and external transfers. A routine boundary and a caller
 are hypotheses, not proof of execution or exclusive ownership. A
 `basic-sys` caller denotes a literal BASIC token, not observed execution.
+
+`vice_analysis_insights` summarizes each captured subroutine independently.
+Its `staticCallSites` and `basicSysCallSites` are source-level reference counts,
+not execution frequency; `callers` identifies the discovered `JSR` or literal
+BASIC `SYS` sites. For full VICE C64 RAM captures, the conventional KERNAL IRQ,
+BRK and NMI RAM vectors at `$0314`, `$0316` and `$0318` are read from the
+snapshot. A target is added as a candidate vector entry only when the banking
+evidence identifies that address as RAM; underlying RAM at an address currently
+mapped to ROM or I/O is not decoded as handler code. Interrupt provenance
+follows discovered direct calls and jumps from those handlers and reports the
+interrupt, vector, handler and shortest path. It remains conventional static
+evidence: custom interrupt chains, KERNAL replacements and runtime vector
+changes can invalidate it.
+
+Insight self-modification data covers writes reached from a routine. A `direct`
+site writes to bytes occupied by a discovered instruction; `possible` includes
+an indexed target that may overlap discovered code; `unresolved` records an
+indirect or unstable write whose target cannot be bounded statically. These
+counts are candidates because neither execution of the write nor the dynamic
+value of an indexed address is established. Capture and status summaries expose
+aggregate counts under `codeAnalysis`; `dynamicExecutionCounts` is deliberately
+`null` because static snapshots cannot measure how often code runs.
+
 Undiscovered code, indirect transfers, self-modification, overlays and packed
 programs can make all results incomplete; no automatic unpacking or execution
 is performed.
