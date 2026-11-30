@@ -1,6 +1,7 @@
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { createViceMonitorServer } from "./server.js";
 import { MonitorClient } from "./vice/monitor-client.js";
+import { ViceProcessManager } from "./vice/vice-process.js";
 
 /** Only this entry point chooses stdio. All diagnostics go to stderr. */
 async function main(): Promise<void> {
@@ -9,8 +10,9 @@ async function main(): Promise<void> {
         port: process.env.VICE_PORT === undefined ? undefined : Number(process.env.VICE_PORT),
         timeoutMs: process.env.VICE_TIMEOUT_MS === undefined ? undefined : Number(process.env.VICE_TIMEOUT_MS),
     });
+    const processes = new ViceProcessManager(monitor);
 
-    const server = createViceMonitorServer(monitor);
+    const server = createViceMonitorServer(monitor, { processManager: processes });
 
     let closing = false;
 
@@ -21,7 +23,7 @@ async function main(): Promise<void> {
 
         closing = true;
 
-        await monitor.disconnect();
+        await processes.stop();
         await server.close();
     };
 

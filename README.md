@@ -51,6 +51,11 @@ The HTTP service listens on `127.0.0.1:3000` by default. Set
 Keep it on loopback and use trusted clients; set `CBM_MCP_HTTP_TOKEN` to
 require bearer authentication.
 
+The `vice_launch` tool resolves a VICE executable in this order:
+`VICE_EXECUTABLE`, `PATH`, `VICE_HOME/bin`, then common macOS, Linux, or
+Windows installation directories. Set `VICE_EXECUTABLE` to a full executable
+path when VICE is installed in a nonstandard location.
+
 ### Shared HTTP Service
 
 The HTTP service shares one VICE monitor connection across MCP sessions. Run

@@ -4,6 +4,7 @@ import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/
 import type { McpTool } from "./mcp-utils.js";
 import { createViceMonitorServer } from "./server.js";
 import { MonitorClient } from "./vice/monitor-client.js";
+import type { ViceProcessManager } from "./vice/vice-process.js";
 
 interface LeaseOwner {
     sessionId: string;
@@ -151,6 +152,7 @@ export interface HttpServiceOptions {
     token?: string;
     port?: number;
     monitor?: MonitorClient;
+    processManager?: ViceProcessManager;
     verbose?: boolean;
     debug?: boolean;
 }
@@ -244,6 +246,7 @@ export async function startHttpService(options: HttpServiceOptions): Promise<Htt
         throw new Error("HTTP port must be an integer from 0 to 65535.");
     }
     const monitor = options.monitor ?? new MonitorClient();
+    const processes = options.processManager;
     const lease = new SharedLease(monitor);
     const sessions = new Map<string, StreamableHTTPServerTransport>();
     let initializing = 0;
@@ -352,6 +355,7 @@ export async function startHttpService(options: HttpServiceOptions): Promise<Htt
             },
         });
         const mcp = createViceMonitorServer(monitor, {
+            processManager: processes,
             additionalTools: leaseTools(lease, id, async () => {
                 const others = [...sessions.entries()].filter(([otherId]) => otherId !== id);
                 await Promise.all(others.map(([, other]) => other.close()));
@@ -446,7 +450,11 @@ export async function startHttpService(options: HttpServiceOptions): Promise<Htt
             closing = true;
             await Promise.all([...sessions.values()].map((transport) => transport.close()));
             await lease.drain();
-            await monitor.disconnect();
+            if (processes) {
+                await processes.stop();
+            } else {
+                await monitor.disconnect();
+            }
             await new Promise<void>((resolve, reject) => server.close((error) => (error ? reject(error) : resolve())));
         },
     };

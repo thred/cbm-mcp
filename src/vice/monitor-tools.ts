@@ -9,6 +9,7 @@ import {
     type ToolField,
 } from "../mcp-utils.js";
 import type { MonitorClient } from "./monitor-client.js";
+import { ViceProcessManager, type ViceLaunchOptions, type ViceMachine } from "./vice-process.js";
 import { CHAR_BYTES, parseMemoryDump, renderFontSheet, renderSpriteSheet, SPRITE_BYTES } from "./sprite-export.js";
 import { encodeCommodoreText, type TextEncoding } from "./text-encoding.js";
 
@@ -140,7 +141,10 @@ export class ViceMonitorTools {
         },
     };
 
-    constructor(private readonly monitor: MonitorClient) {}
+    constructor(
+        private readonly monitor: MonitorClient,
+        private readonly processes = new ViceProcessManager(monitor),
+    ) {}
 
     private async fieldCommand(
         args: ToolArguments,
@@ -168,6 +172,74 @@ export class ViceMonitorTools {
     })
     status(): string {
         return JSON.stringify({ host: this.monitor.host, port: this.monitor.port, connected: this.monitor.connected });
+    }
+
+    @McpUtils.tool({
+        name: "vice_launch",
+        description:
+            "Start a VICE emulator process with the text remote monitor enabled and connect to it. Requires a VICE executable.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                machine: {
+                    type: "string",
+                    enum: ["x64sc", "x64", "x128", "xvic", "xpet", "xplus4", "xscpu64"],
+                    default: "x64sc",
+                },
+                executable: { type: "string", minLength: 1, maxLength: 4096 },
+                program: { type: "string", minLength: 1, maxLength: 4096 },
+                workingDirectory: { type: "string", minLength: 1, maxLength: 4096 },
+                connect: { type: "boolean", default: true },
+            },
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    })
+    async launch(args: ToolArguments): Promise<string> {
+        const machine = McpUtils.choice(
+            args,
+            "machine",
+            ["x64sc", "x64", "x128", "xvic", "xpet", "xplus4", "xscpu64"],
+            "x64sc",
+        ) as ViceMachine;
+        for (const name of ["executable", "program", "workingDirectory"] as const) {
+            if (args[name] !== undefined && typeof args[name] !== "string") {
+                throw new Error(`${name} must be a string.`);
+            }
+        }
+        if (args.connect !== undefined && typeof args.connect !== "boolean") {
+            throw new Error("connect must be a boolean.");
+        }
+        const options: ViceLaunchOptions = {
+            machine,
+            executable: args.executable as string | undefined,
+            program: args.program as string | undefined,
+            workingDirectory: args.workingDirectory as string | undefined,
+            connect: args.connect as boolean | undefined,
+        };
+        return JSON.stringify(await this.processes.launch(options));
+    }
+
+    @McpUtils.tool({
+        name: "vice_process_status",
+        description:
+            "Report the VICE process launched by this MCP session and whether its text monitor is connected.",
+        inputSchema: ViceMonitorTools.EMPTY_INPUT,
+        annotations: { readOnlyHint: true, openWorldHint: false },
+    })
+    processStatus(): string {
+        return JSON.stringify(this.processes.status());
+    }
+
+    @McpUtils.tool({
+        name: "vice_stop",
+        description:
+            "Disconnect the text monitor and terminate the VICE process launched by this MCP session.",
+        inputSchema: ViceMonitorTools.EMPTY_INPUT,
+        annotations: { readOnlyHint: false, destructiveHint: true },
+    })
+    async stop(): Promise<string> {
+        return JSON.stringify(await this.processes.stop());
     }
 
     @McpUtils.tool({

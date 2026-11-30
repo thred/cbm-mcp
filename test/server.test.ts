@@ -188,6 +188,9 @@ describe("VICE MCP tools", () => {
         const { tools } = await client.listTools();
         expect(tools.length).toBeGreaterThan(90);
         expect(new Set(tools.map((tool) => tool.name)).size).toBe(tools.length);
+        expect(tools.map((tool) => tool.name)).toEqual(
+            expect.arrayContaining(["vice_launch", "vice_process_status", "vice_stop"]),
+        );
         const result = await client.callTool({ name: "vice_status" });
         expect(result.content).toEqual([
             { type: "text", text: JSON.stringify({ host: "127.0.0.1", port: 6510, connected: false }) },
@@ -241,6 +244,9 @@ describe("VICE MCP tools", () => {
         const legacy = new Set(
             [
                 "status",
+                "launch",
+                "process_status",
+                "stop",
                 "connect",
                 "disconnect",
                 "registers",
