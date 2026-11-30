@@ -90,3 +90,9 @@ npm run test:typecheck
 For VICE-backed checks, start VICE with its text monitor and run
 `npm run test:live`. This pauses the emulator and leaves it paused. The live
 test is skipped by default.
+
+## Publish
+
+- Update the version in `package.json` to reflect the new release.
+- Execute `npm login``
+- Execute `npm run publish:npm` to publish the new release.
