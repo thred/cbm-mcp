@@ -151,12 +151,87 @@ export interface HttpServiceOptions {
     token?: string;
     port?: number;
     monitor?: MonitorClient;
+    verbose?: boolean;
+    debug?: boolean;
 }
 
 export interface HttpService {
     server: HttpServer;
     port: number;
     close(): Promise<void>;
+}
+
+function verbosePreview(value: unknown, maximumLength = 80): string {
+    if (Array.isArray(value)) {
+        return `[${value.length} item${value.length === 1 ? "" : "s"}]`;
+    }
+    if (value !== null && typeof value === "object") {
+        return `{${Object.keys(value).length} field${Object.keys(value).length === 1 ? "" : "s"}}`;
+    }
+    const text = String(value);
+    const singleLine = text.replace(/\s+/g, " ");
+    return singleLine.length > maximumLength ? `${singleLine.slice(0, maximumLength - 1)}…` : singleLine;
+}
+
+function verboseArguments(value: unknown): string {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return "(none)";
+    }
+    const entries = Object.entries(value);
+    if (entries.length === 0) {
+        return "(none)";
+    }
+    return entries
+        .map(([name, entry]) => `  ${name}: ${typeof entry === "string" ? entry : verbosePreview(entry, 500)}`)
+        .join("\n");
+}
+
+function verboseResult(result: string): string {
+    const lines = result.split(/\r?\n/);
+    const maximumLines = 30;
+    const maximumCharacters = 4000;
+    let preview = lines.slice(0, maximumLines).join("\n");
+    if (preview.length > maximumCharacters) {
+        preview = `${preview.slice(0, maximumCharacters - 1)}…`;
+    }
+    if (lines.length > maximumLines) {
+        preview += `\n… ${lines.length - maximumLines} more line(s) omitted`;
+    }
+    if (result.length > maximumCharacters && preview.length <= maximumCharacters) {
+        preview += `\n… ${result.length - preview.length} more character(s) omitted`;
+    }
+    return preview
+        .split("\n")
+        .map((line) => `  ${line}`)
+        .join("\n");
+}
+
+function debugMessage(value: unknown): string {
+    if (!value || typeof value !== "object" || Array.isArray(value)) {
+        return verbosePreview(value, 500);
+    }
+    const message = value as { method?: unknown; params?: unknown; id?: unknown; result?: unknown; error?: unknown };
+    if (typeof message.method === "string") {
+        if (message.method === "tools/call" && message.params && typeof message.params === "object") {
+            const params = message.params as { name?: unknown; arguments?: unknown };
+            return `tools/call ${typeof params.name === "string" ? params.name : "<unknown>"}\n${verboseArguments(params.arguments)}`;
+        }
+        if (message.method === "initialize" && message.params && typeof message.params === "object") {
+            const params = message.params as {
+                clientInfo?: { name?: unknown; version?: unknown };
+                protocolVersion?: unknown;
+            };
+            return `initialize client=${verbosePreview(params.clientInfo?.name)}@${verbosePreview(params.clientInfo?.version)} protocol=${verbosePreview(params.protocolVersion)}`;
+        }
+        return message.method;
+    }
+    if ("error" in message) {
+        return `response id=${verbosePreview(message.id)} error=${verbosePreview(message.error, 500)}`;
+    }
+    if ("result" in message) {
+        return `response id=${verbosePreview(message.id)} result=${verbosePreview(message.result, 500)}`;
+    }
+    return verbosePreview(message, 500);
 }
 
 /** Start a loopback-only MCP service with one shared VICE client. */
@@ -174,6 +249,18 @@ export async function startHttpService(options: HttpServiceOptions): Promise<Htt
     let initializing = 0;
     let closing = false;
     const token = options.token === undefined ? undefined : Buffer.from(`Bearer ${options.token}`);
+    const verbose = (message: string) => {
+        if (options.verbose) {
+            const time = new Date().toISOString().slice(11, 23);
+            console.error(`[cbm-mcp ${time}] ${message}`);
+        }
+    };
+    const debug = (message: string) => {
+        if (options.debug) {
+            const time = new Date().toISOString().slice(11, 23);
+            console.error(`[cbm-mcp debug ${time}] ${message}`);
+        }
+    };
 
     const respond = (res: ServerResponse, status: number, message: string) => {
         res.writeHead(status, { "content-type": "application/json", "cache-control": "no-store" });
@@ -181,6 +268,19 @@ export async function startHttpService(options: HttpServiceOptions): Promise<Htt
     };
 
     const handle = async (req: IncomingMessage, res: ServerResponse): Promise<void> => {
+        const startedAt = performance.now();
+        const sessionHeader = req.headers["mcp-session-id"];
+        const shortSession =
+            typeof sessionHeader === "string" && sessionHeader.length > 8
+                ? `${sessionHeader.slice(0, 8)}…`
+                : sessionHeader;
+        if (options.debug) {
+            res.once("finish", () => {
+                const duration = Math.round(performance.now() - startedAt);
+                const session = typeof shortSession === "string" ? ` session=${shortSession}` : "";
+                debug(`HTTP ${req.method ?? "?"} ${req.url ?? "?"} -> ${res.statusCode} (${duration} ms)${session}`);
+            });
+        }
         const actualPort = server.address();
         if (!actualPort || typeof actualPort === "string" || req.headers.host !== `127.0.0.1:${actualPort.port}`) {
             respond(res, 403, "Invalid Host header.");
@@ -257,15 +357,28 @@ export async function startHttpService(options: HttpServiceOptions): Promise<Htt
                 await Promise.all(others.map(([, other]) => other.close()));
                 return others.length;
             }),
-            runTool: (name, run) =>
+            runTool: (name, run, args) =>
                 lease.run(
                     id,
                     async () => {
-                        const result = await run();
-                        if (name === "vice_analysis_capture") {
-                            lease.release(id);
+                        const startedAt = performance.now();
+                        try {
+                            const result = await run();
+                            if (name === "vice_analysis_capture") {
+                                lease.release(id);
+                            }
+                            const duration = Math.round(performance.now() - startedAt);
+                            verbose(
+                                `Tool: ${name}\nArguments:\n${verboseArguments(args)}\nResult (${duration} ms):\n${verboseResult(result)}\n`,
+                            );
+                            return result;
+                        } catch (error) {
+                            const duration = Math.round(performance.now() - startedAt);
+                            verbose(
+                                `Tool: ${name}\nArguments:\n${verboseArguments(args)}\nError (${duration} ms):\n  ${verbosePreview(error, 4000)}\n`,
+                            );
+                            throw error;
                         }
-                        return result;
                     },
                     name !== "vice_status" &&
                         !name.startsWith("vice_lease_") &&
@@ -279,6 +392,18 @@ export async function startHttpService(options: HttpServiceOptions): Promise<Htt
         };
         try {
             await mcp.connect(transport);
+            if (options.debug) {
+                const onMessage = transport.onmessage;
+                transport.onmessage = (message, extra) => {
+                    debug(`MCP <- ${debugMessage(message)}`);
+                    onMessage?.(message, extra);
+                };
+                const send = transport.send.bind(transport);
+                transport.send = async (message, sendOptions) => {
+                    debug(`MCP -> ${debugMessage(message)}`);
+                    await send(message, sendOptions);
+                };
+            }
             await transport.handleRequest(req, res);
         } finally {
             initializing--;

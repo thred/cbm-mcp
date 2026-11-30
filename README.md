@@ -16,29 +16,35 @@ You need Node.js 24+ and VICE with its text remote monitor enabled.
 1. Start VICE with the text monitor (the executable name depends on your
    installation):
 
-   ```sh
-   x64sc -remotemonitor -remotemonitoraddress ip4://127.0.0.1:6510
-   ```
+    ```sh
+    x64sc -remotemonitor -remotemonitoraddress ip4://127.0.0.1:6510
+    ```
 
 2. For the recommended [APM](https://github.com/microsoft/apm) setup, install
    the project in your agent workspace:
 
-   ```sh
-   apm install thred/cbm-mcp
-   ```
+    ```sh
+    apm install thred/cbm-mcp
+    ```
 
-   APM configures the MCP endpoint and deploys the CBM MCP agent skill. Start
-   the HTTP service separately and leave it running while using VICE:
+    APM configures the MCP endpoint and deploys the CBM MCP agent skill. Start
+    the HTTP service separately and leave it running while using VICE:
 
-   ```sh
-   npx --yes cbm-mcp@latest --http
-   ```
+    ```sh
+    npx --yes cbm-mcp@latest --http
+    ```
+
+    Add `--verbose` (or set `CBM_MCP_HTTP_VERBOSE=1`) to log readable MCP
+    tool calls, arguments, and results. Calls are separated by blank lines and
+    oversized results are shortened to keep the terminal readable. Add
+    `--debug` (or set `CBM_MCP_HTTP_DEBUG=1`) for lower-level MCP protocol and
+    HTTP traffic.
 
 3. If you are not using APM, configure your MCP client to connect to:
 
-   ```text
-   http://127.0.0.1:3000/mcp
-   ```
+    ```text
+    http://127.0.0.1:3000/mcp
+    ```
 
 The HTTP service listens on `127.0.0.1:3000` by default. Set
 `CBM_MCP_HTTP_PORT` to change the port. The service does not start VICE.

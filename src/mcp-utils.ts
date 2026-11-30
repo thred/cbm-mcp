@@ -12,7 +12,7 @@ export interface ToolServerOptions {
     instructions?: string;
     isError?: (text: string) => boolean;
     additionalTools?: McpTool[];
-    runTool?: (name: string, run: () => Promise<string>) => Promise<string>;
+    runTool?: (name: string, run: () => Promise<string>, args: ToolArguments) => Promise<string>;
 }
 
 export type McpToolMetadata = Pick<Tool, "name" | "description" | "inputSchema" | "annotations">;
@@ -282,7 +282,7 @@ export class McpUtils {
                     }
                 }
                 const text = options.runTool
-                    ? await options.runTool(tool.name, () => tool.run(args))
+                    ? await options.runTool(tool.name, () => tool.run(args), args)
                     : await tool.run(args);
                 if (options.isError?.(text)) {
                     throw new Error(text);

@@ -17,7 +17,7 @@ afterEach(async () => {
     vi.restoreAllMocks();
 });
 
-async function fixture(authenticated = true) {
+async function fixture(authenticated = true, verbose = false, debug = false) {
     const sockets = new Set<Socket>();
     const commands: string[] = [];
     let connections = 0;
@@ -54,7 +54,13 @@ async function fixture(authenticated = true) {
         await new Promise<void>((resolve, reject) => vice.close((error) => (error ? reject(error) : resolve())));
     });
     const monitor = new MonitorClient({ port: address.port, timeoutMs: 500 });
-    const service = await startHttpService({ token: authenticated ? TOKEN : undefined, port: 0, monitor });
+    const service = await startHttpService({
+        token: authenticated ? TOKEN : undefined,
+        port: 0,
+        monitor,
+        verbose,
+        debug,
+    });
     cleanup.push(() => service.close());
     return {
         service,
@@ -92,6 +98,35 @@ function text(result: unknown): string {
 }
 
 describe("shared HTTP MCP", () => {
+    it("logs readable tool usage in verbose mode", async () => {
+        const output = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const { service } = await fixture(true, true);
+        const { client } = await connect(service);
+        expect((await client.callTool({ name: "vice_registers" })).isError).not.toBe(true);
+        const messages = output.mock.calls.map(([message]) => String(message)).join("\n");
+        expect(messages).toContain("Tool: vice_registers");
+        expect(messages).toContain("Arguments:\n(none)");
+        expect(messages).toContain("Result (");
+        expect(messages).toContain("\n  ok\n");
+        expect(messages).not.toContain("HTTP POST");
+        expect(messages).not.toContain("notifications/initialized");
+        expect(messages).not.toContain(TOKEN);
+    });
+
+    it("logs protocol and HTTP traffic in debug mode", async () => {
+        const output = vi.spyOn(console, "error").mockImplementation(() => undefined);
+        const { service } = await fixture(true, false, true);
+        const { client } = await connect(service);
+        expect((await client.callTool({ name: "vice_registers" })).isError).not.toBe(true);
+        const messages = output.mock.calls.map(([message]) => String(message)).join("\n");
+        expect(messages).toContain("MCP <- initialize");
+        expect(messages).toContain("MCP <- tools/call vice_registers");
+        expect(messages).toContain("MCP -> response");
+        expect(messages).toContain("HTTP POST /mcp -> 200");
+        expect(messages).not.toContain("Tool: vice_registers");
+        expect(messages).not.toContain(TOKEN);
+    });
+
     it("releases the lease after successful capture but retains it after failure", async () => {
         const { service } = await fixture();
         const first = await connect(service);

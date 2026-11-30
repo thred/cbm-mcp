@@ -10,6 +10,9 @@ async function main(): Promise<void> {
     const service = await startHttpService({
         token: process.env.CBM_MCP_HTTP_TOKEN,
         port: process.env.CBM_MCP_HTTP_PORT === undefined ? undefined : Number(process.env.CBM_MCP_HTTP_PORT),
+        verbose:
+            process.argv.includes("--verbose") || /^(?:1|true|yes|on)$/i.test(process.env.CBM_MCP_HTTP_VERBOSE ?? ""),
+        debug: process.argv.includes("--debug") || /^(?:1|true|yes|on)$/i.test(process.env.CBM_MCP_HTTP_DEBUG ?? ""),
         monitor,
     });
     console.error(`CBM MCP listening at http://127.0.0.1:${service.port}/mcp`);
