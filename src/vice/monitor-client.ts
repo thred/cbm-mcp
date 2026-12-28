@@ -24,6 +24,12 @@ export interface MonitorExclusiveSession {
 const PROMPT = /(?:^|\r?\n)\((?:C|8|9|10|11):\$[0-9a-f]{4,8}\) ?/i;
 const MAX_REPLY_BYTES = 1024 * 1024;
 
+class MonitorTimeoutError extends Error {
+    constructor(message: string, readonly partialReply: string) {
+        super(message);
+    }
+}
+
 /**
  * Owns one TCP session. Operations are serialized because text monitor replies
  * have no request IDs. A failed request destroys the session so late bytes can
@@ -82,7 +88,7 @@ export class MonitorClient {
     }
 
     /** Execute one prompt-returning command. Callers must construct safe commands. */
-    execute(command: string, timeoutMs?: number): Promise<string> {
+    execute(command: string, timeoutMs?: number, inspectUntilTimeout = false): Promise<string> {
         if (!command.trim() || /[\r\n\0]/.test(command)) {
             return Promise.reject(new Error("Expected one nonempty monitor command without line breaks or NUL bytes."));
         }
@@ -92,7 +98,36 @@ export class MonitorClient {
 
         return this.enqueue(async () => {
             await this.open();
-            return this.request(command, timeoutMs);
+            try {
+                return await this.request(command, timeoutMs);
+            } catch (error) {
+                if (!(error instanceof MonitorTimeoutError) || !inspectUntilTimeout) {
+                    throw error;
+                }
+                const match = /(?:^|\n)\s*UNTIL:\s*(\d+)\b/i.exec(error.partialReply);
+                if (!match) {
+                    throw new Error(`${error.message} Temporary breakpoint status is unknown: VICE did not report its ID.`);
+                }
+                const id = match[1];
+                let checkpoints: string;
+                try {
+                    await this.open();
+                    checkpoints = await this.request("break");
+                    if (!/(?:^|\n)\s*(?:UNTIL|BREAK|WATCH|TRACE):\s*\d+\b|No breakpoints are set/i.test(checkpoints)) {
+                        throw new Error(`Unrecognized checkpoint list: ${checkpoints}`);
+                    }
+                } catch (inspectionError) {
+                    throw new Error(
+                        `${error.message} Temporary breakpoint #${id} status is unknown: inspection failed: ` +
+                            `${inspectionError instanceof Error ? inspectionError.message : String(inspectionError)}.`,
+                    );
+                }
+                const remains = new RegExp(`(?:^|\\n)\\s*UNTIL:\\s*${id}\\b`, "i").test(checkpoints);
+                throw new Error(
+                    `${error.message} Temporary breakpoint #${id} ${remains ? "remains" : "does not remain"}. ` +
+                        "VICE was paused to inspect checkpoints.",
+                );
+            }
         });
     }
 
@@ -271,15 +306,16 @@ export class MonitorClient {
             const timer = setTimeout(() => {
                 const phase = requireOutput ? "connection handshake" : "command";
                 this.fail(
-                    new Error(
-                        `VICE monitor ${phase} timed out after ${this.timeoutMs} ms (${this.host}:${this.port}). ` +
+                    new MonitorTimeoutError(
+                        `VICE monitor ${phase} timed out after ${timeoutMs} ms (${this.host}:${this.port}). ` +
                             (requireOutput
                                 ? "Check for another client or a stale VICE monitor session."
                                 : "The command may have executed; do not blindly retry state-changing operations."),
+                        this.buffer,
                     ),
                     true,
                 );
-            }, this.timeoutMs);
+            }, timeoutMs);
             this.pending = { resolve, reject, timer, requireOutput };
         });
     }

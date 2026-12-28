@@ -158,6 +158,34 @@ describe("MonitorClient", () => {
         expect(await client.execute("registers")).toBe("recovered");
     });
 
+    it.each([
+        ["UNTIL: 7  C:$1000  (Stop on exec)\n", "remains"],
+        ["No breakpoints are set\n", "does not remain"],
+    ])("inspects temporary checkpoints after a timeout", async (listing, expected) => {
+        const { client, commands } = await monitor((command, socket) => {
+            if (command === "until $1000") socket.write("UNTIL: 7  C:$1000  (Stop on exec)\n");
+            else if (command === "break") socket.write(`${listing}(C:$1234) `);
+        });
+        await expect(client.execute("until $1000", 40, true)).rejects.toThrow(
+            `Temporary breakpoint #7 ${expected}. VICE was paused`,
+        );
+        expect(commands).toEqual(["registers", "until $1000", "registers", "break"]);
+    });
+
+    it("reports unknown checkpoint status when VICE did not send its ID", async () => {
+        const { client } = await monitor(() => undefined);
+        await expect(client.execute("until $1000", 40, true)).rejects.toThrow(
+            "Temporary breakpoint status is unknown",
+        );
+    });
+
+    it("honors a per-command timeout instead of the default timeout", async () => {
+        const { client } = await monitor((_command, socket) => {
+            setTimeout(() => socket.write("ok\n(C:$1234) "), 80);
+        }, 40);
+        expect(await client.execute("slow", 250)).toBe("ok");
+    });
+
     it("rejects a closed connection and recovers", async () => {
         const { client } = await monitor((command, socket) => {
             if (command === "close") socket.destroy();

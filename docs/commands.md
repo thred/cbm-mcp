@@ -94,10 +94,11 @@ labels. A service restart discards lease/session state, not VICE state.
 ### Execution Modes
 
 `reply` waits for a normal monitor prompt. `step_out` and `run_until` may execute
-for a long time before replying. Set `VICE_TIMEOUT_MS` appropriately. If they
-time out, the connection is discarded, but **execution is not canceled** and a
-temporary breakpoint might still exist. The next inspection interrupts running
-execution again. There is no asynchronous breakpoint-event subscription.
+for a long time before replying. Set `VICE_TIMEOUT_MS` for `step_out` or use
+`timeoutMs` for `run_until`. On a `run_until` timeout, the server reconnects and
+pauses VICE to check the temporary checkpoint when its ID was reported. It
+reports an unknown status if the ID or inspection is unavailable; it does not
+delete the checkpoint. There is no asynchronous breakpoint-event subscription.
 
 `send` writes a command and closes the connection without waiting for a prompt,
 because the command can resume, replace state, disable monitoring, or terminate

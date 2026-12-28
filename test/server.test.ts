@@ -282,13 +282,20 @@ describe("VICE MCP tools", () => {
         const result = await context.client.callTool({ name: `vice_${name}`, arguments: args });
         expect(result.isError, JSON.stringify(result)).not.toBe(true);
         if (name === "run_until") {
-            expect(context.execute).toHaveBeenCalledExactlyOnceWith(command, 300000);
+            expect(context.execute).toHaveBeenCalledExactlyOnceWith(command, 300000, true);
         } else {
             expect(context[mode]).toHaveBeenCalledExactlyOnceWith(command);
         }
         for (const other of ["execute", "send", "assemble"] as const) {
             if (other !== mode) expect(context[other]).not.toHaveBeenCalled();
         }
+    });
+
+    it("passes the documented run-until timeout to the monitor", async () => {
+        const { client, execute } = await setup();
+        const result = await client.callTool({ name: "vice_run_until", arguments: { address: 4096, timeoutMs: 1200 } });
+        expect(result.isError).not.toBe(true);
+        expect(execute).toHaveBeenCalledExactlyOnceWith("until $1000", 1200, true);
     });
 
     it.each(commandCases)("rejects unknown and null arguments for additional %s", async (name, args) => {
