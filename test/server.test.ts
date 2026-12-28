@@ -2,7 +2,7 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createViceServer } from "../src/server.js";
-import { MonitorClient } from "../src/vice/monitor-client.js";
+import { MonitorClient, MonitorTimeoutError, type MonitorExclusiveSession } from "../src/vice/monitor-client.js";
 import { encodeCommodoreText } from "../src/vice/text-encoding.js";
 
 type CommandCase = [
@@ -248,6 +248,7 @@ describe("VICE MCP tools", () => {
                 "process_status",
                 "stop",
                 "keyboard_matrix",
+                "wait",
                 "connect",
                 "disconnect",
                 "registers",
@@ -335,6 +336,114 @@ describe("VICE MCP tools", () => {
             expect(result.isError).toBe(true);
         }
         expect(execute).not.toHaveBeenCalled();
+    });
+
+    it("waits continuously for a memory value and removes its checkpoint", async () => {
+        const { client, monitor } = await setup();
+        const session: MonitorExclusiveSession = {
+            connected: true,
+            execute: vi.fn(async (command: string) => (command.startsWith("break ") ? "BREAK: 42 C:$0000-$ffff" : "")),
+            resume: vi.fn(),
+            resumeAndWait: vi.fn(async () => "#42 (Stop on exec 1000)\n(CPU state)"),
+            synchronize: vi.fn(),
+        };
+        vi.spyOn(monitor, "withExclusiveSession").mockImplementation(async (operation) => operation(session));
+        const result = await client.callTool({
+            name: "vice_wait",
+            arguments: { mode: "memory", address: 53280, value: 5, timeoutMs: 2000 },
+        });
+        expect(result.isError).not.toBe(true);
+        expect(result.content).toEqual([
+            {
+                type: "text",
+                text: JSON.stringify({
+                    status: "hit",
+                    checkpointId: 42,
+                    output: "#42 (Stop on exec 1000)\n(CPU state)",
+                }),
+            },
+        ]);
+        expect(session.execute).toHaveBeenNthCalledWith(1, "break exec C:$0000 C:$ffff if @cpu:$d020 == $5");
+        expect(session.resumeAndWait).toHaveBeenCalledExactlyOnceWith(2000);
+        expect(session.execute).toHaveBeenNthCalledWith(2, "delete 42");
+    });
+
+    it("pauses on timeout and cleans up the temporary memory checkpoint", async () => {
+        const { client, monitor } = await setup();
+        const session: MonitorExclusiveSession = {
+            connected: true,
+            execute: vi.fn(async (command: string) => (command.startsWith("break ") ? "BREAK: 2 C:$0000-$ffff" : "")),
+            resume: vi.fn(),
+            resumeAndWait: vi.fn(async () => {
+                throw new MonitorTimeoutError("timeout", "");
+            }),
+            synchronize: vi.fn(),
+        };
+        vi.spyOn(monitor, "withExclusiveSession").mockImplementation(async (operation) => operation(session));
+        const result = await client.callTool({
+            name: "vice_wait",
+            arguments: { mode: "memory", address: 0, value: 0 },
+        });
+        expect(result.content).toEqual([{ type: "text", text: '{"status":"timeout"}' }]);
+        expect(session.synchronize).toHaveBeenCalledOnce();
+        expect(session.execute).toHaveBeenLastCalledWith("delete 2");
+    });
+
+    it("reports interruption by a different checkpoint without deleting it", async () => {
+        const { client, monitor } = await setup();
+        const session: MonitorExclusiveSession = {
+            connected: true,
+            execute: vi.fn(),
+            resume: vi.fn(),
+            resumeAndWait: vi.fn(async () => "#3 (Stop on exec 1000)"),
+            synchronize: vi.fn(),
+        };
+        vi.spyOn(monitor, "withExclusiveSession").mockImplementation(async (operation) => operation(session));
+        const result = await client.callTool({
+            name: "vice_wait",
+            arguments: { mode: "checkpoint", checkpointId: 7 },
+        });
+        expect(result.content).toEqual([
+            { type: "text", text: '{"status":"interrupted","checkpointId":3,"output":"#3 (Stop on exec 1000)"}' },
+        ]);
+        expect(session.execute).not.toHaveBeenCalled();
+    });
+
+    it("reports failed temporary-checkpoint cleanup", async () => {
+        const { client, monitor } = await setup();
+        const session: MonitorExclusiveSession = {
+            connected: true,
+            execute: vi.fn(async (command: string) =>
+                command.startsWith("break ") ? "BREAK: 9 C:$0000-$ffff" : "ERROR -- Cannot delete",
+            ),
+            resume: vi.fn(),
+            resumeAndWait: vi.fn(async () => "#9 (Stop on exec 1000)"),
+            synchronize: vi.fn(),
+        };
+        vi.spyOn(monitor, "withExclusiveSession").mockImplementation(async (operation) => operation(session));
+        const result = await client.callTool({
+            name: "vice_wait",
+            arguments: { mode: "memory", address: 0, value: 0 },
+        });
+        expect(result.isError).toBe(true);
+        expect(result.content).toEqual([
+            { type: "text", text: "Wait ended. Failed to remove temporary checkpoint #9: ERROR -- Cannot delete" },
+        ]);
+    });
+
+    it("rejects incomplete or conflicting wait arguments before touching VICE", async () => {
+        const { client, monitor } = await setup();
+        const exclusive = vi.spyOn(monitor, "withExclusiveSession");
+        for (const arguments_ of [
+            { mode: "memory", address: 0 },
+            { mode: "memory", address: 0, value: 0, checkpointId: 1 },
+            { mode: "checkpoint", address: 0 },
+            { mode: "checkpoint", timeoutMs: 999 },
+        ]) {
+            const result = await client.callTool({ name: "vice_wait", arguments: arguments_ });
+            expect(result.isError).toBe(true);
+        }
+        expect(exclusive).not.toHaveBeenCalled();
     });
 
     it.each(commandCases)("rejects unknown and null arguments for additional %s", async (name, args) => {

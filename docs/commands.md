@@ -18,6 +18,7 @@ core tools and continues with the remaining command families.
 | `vice_disassemble`       | `start`, optional `length`                      | Disassemble a computer-memory byte range.                                  |
 | `vice_step`              | Optional `count`, `mode`                        | Step into instructions or over subroutines.                                |
 | `vice_resume`            | None                                            | Send `exit` without waiting for a prompt.                                  |
+| `vice_wait`              | `mode`, optional checkpoint or memory arguments | Run continuously until a checkpoint or memory value is reached.            |
 | `vice_breakpoints`       | None                                            | List all checkpoints, including breakpoints and watchpoints.               |
 | `vice_breakpoint_set`    | `start`, optional `end`, `operations`           | Create an execution breakpoint or memory watchpoint on the computer.       |
 | `vice_checkpoint_toggle` | `id`, `enabled`                                 | Enable or disable one existing checkpoint.                                 |
@@ -76,6 +77,15 @@ labels. A service restart discards lease/session state, not VICE state.
       `release` require a matrix row (0-10) and column (0-7); valid positions depend
       on the machine. `clear` releases all keys injected by this command. Resume
       VICE to let programs scan the keys. VICE 3.10 does not support this command.
+- `vice_wait` with `mode: "checkpoint"` waits for any existing stopping
+  checkpoint, or the specified `checkpointId`. With `mode: "memory"`, provide
+  decimal `address` and `value` to wait for an exact CPU-visible byte value.
+  Memory waits install a temporary conditional execution checkpoint over the
+  CPU address space; this can significantly slow emulation and observes the
+  value at CPU instruction boundaries. The temporary checkpoint is removed
+  after a stop or timeout. Other checkpoints can interrupt either wait;
+  results report `hit`, `interrupted`, or `timeout`. Timeouts pause VICE for
+  inspection and cleanup. Waits serialize monitor operations until they end.
 - Byte arrays contain 1-256 integers from 0 to 255. `memory_hunt` also accepts
   the string `xx` as a wildcard. No implicit string-to-number conversion occurs.
 - Memory-map masks are 0-255. History counts are 1-10000. Profiling result counts

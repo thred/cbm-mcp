@@ -178,9 +178,7 @@ describe("MonitorClient", () => {
             if (command === "registers") socket.write("register data\n(C:$1234) ");
             if (command === "break") socket.write("No breakpoints are set\n(C:$1234) ");
         });
-        await expect(client.execute("until $1000", 40, true)).rejects.toThrow(
-            "Temporary breakpoint status is unknown",
-        );
+        await expect(client.execute("until $1000", 40, true)).rejects.toThrow("Temporary breakpoint status is unknown");
     });
 
     it("honors a per-command timeout instead of the default timeout", async () => {
@@ -218,6 +216,29 @@ describe("MonitorClient", () => {
         await client.connect();
         expect(commands).toEqual(["registers", 'autostart "/tmp/test.prg"', "registers"]);
         expect(client.connected).toBe(true);
+    });
+
+    it("waits for a checkpoint without reconnecting or repeatedly interrupting execution", async () => {
+        const { client, commands } = await monitor((command, socket) => {
+            if (command === "exit") setTimeout(() => socket.write("#3 (Stop on exec 1000)\n(C:$1000) "), 30);
+            else socket.write("ok\n(C:$1000) ");
+        });
+        const result = await client.withExclusiveSession((session) => session.resumeAndWait(500));
+        expect(result).toContain("#3 (Stop on exec");
+        expect(commands).toEqual(["registers", "exit"]);
+        expect(client.connected).toBe(true);
+    });
+
+    it("resynchronizes after a continuous wait times out", async () => {
+        const { client, commands } = await monitor((command, socket) => {
+            if (command === "registers") socket.write("register data\n(C:$1234) ");
+        });
+        await client.withExclusiveSession(async (session) => {
+            await expect(session.resumeAndWait(40)).rejects.toThrow("timed out");
+            await session.synchronize();
+            expect(session.connected).toBe(true);
+        });
+        expect(commands).toEqual(["registers", "exit", "registers"]);
     });
 
     it("rejects multi-line commands and invalid settings", async () => {

@@ -18,14 +18,19 @@ interface PendingReply {
 export interface MonitorExclusiveSession {
     execute(command: string): Promise<string>;
     resume(): Promise<void>;
+    resumeAndWait(timeoutMs: number): Promise<string>;
+    synchronize(): Promise<void>;
     readonly connected: boolean;
 }
 
 const PROMPT = /(?:^|\r?\n)\((?:C|8|9|10|11):\$[0-9a-f]{4,8}\) ?/i;
 const MAX_REPLY_BYTES = 1024 * 1024;
 
-class MonitorTimeoutError extends Error {
-    constructor(message: string, readonly partialReply: string) {
+export class MonitorTimeoutError extends Error {
+    constructor(
+        message: string,
+        readonly partialReply: string,
+    ) {
         super(message);
     }
 }
@@ -182,6 +187,32 @@ export class MonitorClient {
                             await this.sendConnected("exit");
                         });
                     },
+                    resumeAndWait: (timeoutMs) => {
+                        return run(async () => {
+                            if (!Number.isInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2147483647) {
+                                throw new Error("Monitor wait timeout must be an integer from 1 to 2147483647 ms.");
+                            }
+                            if (opened && !this.connected) {
+                                throw new Error(
+                                    "Monitor disconnected during inspection; VICE execution state is unknown.",
+                                );
+                            }
+                            await this.open();
+                            opened = true;
+                            const reply = this.waitForReply(false, timeoutMs, true);
+                            this.ready = false;
+                            this.socket!.write("exit\n");
+                            const output = await reply;
+                            this.ready = true;
+                            return output;
+                        });
+                    },
+                    synchronize: () => {
+                        return run(async () => {
+                            await this.open();
+                            opened = true;
+                        });
+                    },
                 });
             } finally {
                 active = false;
@@ -312,7 +343,11 @@ export class MonitorClient {
         return reply;
     }
 
-    private waitForReply(requireOutput: boolean, timeoutMs = this.timeoutMs, preserveOnTimeout = false): Promise<string> {
+    private waitForReply(
+        requireOutput: boolean,
+        timeoutMs = this.timeoutMs,
+        preserveOnTimeout = false,
+    ): Promise<string> {
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
                 const phase = requireOutput ? "connection handshake" : "command";

@@ -8,7 +8,7 @@ import {
     type ToolArguments,
     type ToolField,
 } from "../mcp-utils.js";
-import type { MonitorClient } from "./monitor-client.js";
+import { MonitorTimeoutError, type MonitorClient } from "./monitor-client.js";
 import { ViceProcessManager, type ViceLaunchOptions, type ViceMachine } from "./vice-process.js";
 import { CHAR_BYTES, parseMemoryDump, renderFontSheet, renderSpriteSheet, SPRITE_BYTES } from "./sprite-export.js";
 import { encodeCommodoreText, type TextEncoding } from "./text-encoding.js";
@@ -282,6 +282,108 @@ export class ViceMonitorTools {
                 ? "keymatrix clear"
                 : `keymatrix ${tokens.row} ${tokens.column} ${tokens.action === "press" ? "on" : "off"}`;
         return this.monitor.execute(command);
+    }
+
+    @McpUtils.tool({
+        name: "vice_wait",
+        description:
+            "Resume once and wait for a checkpoint or CPU-visible memory value. Stops on other checkpoints too; timeout pauses VICE.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                mode: { type: "string", enum: ["checkpoint", "memory"] },
+                checkpointId: { type: "integer", minimum: 1, maximum: 2147483647 },
+                address: { type: "integer", minimum: 0, maximum: 65535 },
+                value: { type: "integer", minimum: 0, maximum: 255 },
+                timeoutMs: { type: "integer", minimum: 1000, maximum: 3600000, default: 300000 },
+            },
+            required: ["mode"],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false },
+    })
+    async wait(args: ToolArguments): Promise<string> {
+        const tokens = McpUtils.formatArguments(args, {
+            mode: ViceMonitorTools.enumeration(["checkpoint", "memory"]),
+            checkpointId: ViceMonitorTools.optional(ViceMonitorTools.number(1, 2147483647, true)),
+            address: ViceMonitorTools.optional(ViceMonitorTools.number(0, 65535)),
+            value: ViceMonitorTools.optional(ViceMonitorTools.number(0, 255)),
+            timeoutMs: ViceMonitorTools.optional(ViceMonitorTools.number(1000, 3600000, true)),
+        });
+        if (
+            (tokens.mode === "memory" && (!tokens.address || !tokens.value || tokens.checkpointId)) ||
+            (tokens.mode === "checkpoint" && (tokens.address || tokens.value))
+        ) {
+            throw new Error("Memory mode requires address and value; checkpoint mode accepts only checkpointId.");
+        }
+        const timeoutMs = McpUtils.integer(args, "timeoutMs", 1000, 3600000, 300000);
+        return this.monitor.withExclusiveSession(async (session) => {
+            let temporaryId: string | undefined;
+            if (tokens.mode === "memory") {
+                const setup = await session.execute(
+                    `break exec C:$0000 C:$ffff if @cpu:${tokens.address} == ${tokens.value}`,
+                );
+                const match = /(?:^|\n)\s*BREAK:\s*(\d+)\b/i.exec(setup);
+                if (!match) {
+                    throw new Error(`Could not create the memory-value checkpoint: ${setup}`);
+                }
+                temporaryId = match[1];
+            }
+            const target = temporaryId ?? (tokens.checkpointId || undefined);
+            let result: { status: string; checkpointId?: number; output?: string } | undefined;
+            let failure: Error | undefined;
+            try {
+                const output = await session.resumeAndWait(timeoutMs);
+                if (/(?:^|\n)\s*(?:ERROR\b|Unknown command\b)/i.test(output)) {
+                    throw new Error(`VICE rejected the wait: ${output}`);
+                }
+                const stopped = [...output.matchAll(/(?:^|\n)\s*#(\d+)\s*\(Stop on\b/gi)].map((match) => match[1]);
+                const hit = target && stopped.includes(target) ? target : stopped[0];
+                result = {
+                    status: hit && (!target || target === hit) ? "hit" : "interrupted",
+                    ...(hit ? { checkpointId: Number(hit) } : {}),
+                    output,
+                };
+            } catch (error) {
+                if (error instanceof MonitorTimeoutError) {
+                    try {
+                        await session.synchronize();
+                        result = { status: "timeout" };
+                    } catch (synchronizeError) {
+                        failure = new Error(
+                            `Wait timed out; could not pause VICE: ${synchronizeError instanceof Error ? synchronizeError.message : String(synchronizeError)}`,
+                        );
+                    }
+                } else {
+                    failure = error instanceof Error ? error : new Error(String(error));
+                }
+            }
+            if (temporaryId) {
+                if (!session.connected) {
+                    throw new Error(
+                        `${failure?.message ?? "Wait failed."} Temporary checkpoint #${temporaryId} may remain; VICE state is unknown.`,
+                    );
+                }
+                try {
+                    const cleanup = await session.execute(`delete ${temporaryId}`);
+                    if (/(?:^|\n)\s*(?:ERROR\b|#\d+ not a valid checkpoint)/i.test(cleanup)) {
+                        throw new Error(cleanup);
+                    }
+                } catch (cleanupError) {
+                    throw new Error(
+                        `${failure?.message ?? "Wait ended."} Failed to remove temporary checkpoint #${temporaryId}: ` +
+                            `${cleanupError instanceof Error ? cleanupError.message : String(cleanupError)}`,
+                    );
+                }
+            }
+            if (failure) {
+                throw failure;
+            }
+            if (!result) {
+                throw new Error("Wait ended without a result.");
+            }
+            return JSON.stringify(result);
+        });
     }
 
     @McpUtils.tool({
