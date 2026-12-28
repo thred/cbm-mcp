@@ -55,6 +55,7 @@ The `vice_launch` tool resolves a VICE executable in this order:
 `VICE_EXECUTABLE`, `PATH`, `VICE_HOME/bin`, then common macOS, Linux, or
 Windows installation directories. Set `VICE_EXECUTABLE` to a full executable
 path when VICE is installed in a nonstandard location.
+Pass `warp: true` to `vice_launch` to enable warp before an autostarted program loads.
 
 ### Shared HTTP Service
 

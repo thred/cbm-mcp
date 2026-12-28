@@ -28,6 +28,7 @@ describe("VICE process manager", () => {
             program: "/tmp/test.prg",
             workingDirectory: "/tmp",
             connect: false,
+            warp: true,
         });
 
         expect(spawn).toHaveBeenCalledWith(
@@ -36,6 +37,7 @@ describe("VICE process manager", () => {
                 "-remotemonitor",
                 "-remotemonitoraddress",
                 "ip4://127.0.0.1:6510",
+                "-warp",
                 "-chdir",
                 "/tmp",
                 "-autostart",

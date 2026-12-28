@@ -14,6 +14,7 @@ export interface ViceLaunchOptions {
     program?: string;
     workingDirectory?: string;
     connect?: boolean;
+    warp?: boolean;
 }
 
 export interface ViceProcessStatus {
@@ -187,6 +188,9 @@ export class ViceProcessManager {
         }
 
         const args = ["-remotemonitor", "-remotemonitoraddress", `ip4://${this.monitor.host}:${this.monitor.port}`];
+        if (options.warp) {
+            args.push("-warp");
+        }
         if (options.workingDirectory !== undefined) {
             args.push("-chdir", options.workingDirectory);
         }

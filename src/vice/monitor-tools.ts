@@ -190,6 +190,7 @@ export class ViceMonitorTools {
                 program: { type: "string", minLength: 1, maxLength: 4096 },
                 workingDirectory: { type: "string", minLength: 1, maxLength: 4096 },
                 connect: { type: "boolean", default: true },
+                warp: { type: "boolean", default: false, description: "Enable warp before autostart." },
             },
             additionalProperties: false,
         },
@@ -210,12 +211,16 @@ export class ViceMonitorTools {
         if (args.connect !== undefined && typeof args.connect !== "boolean") {
             throw new Error("connect must be a boolean.");
         }
+        if (args.warp !== undefined && typeof args.warp !== "boolean") {
+            throw new Error("warp must be a boolean.");
+        }
         const options: ViceLaunchOptions = {
             machine,
             executable: args.executable as string | undefined,
             program: args.program as string | undefined,
             workingDirectory: args.workingDirectory as string | undefined,
             connect: args.connect as boolean | undefined,
+            warp: args.warp as boolean | undefined,
         };
         return JSON.stringify(await this.processes.launch(options));
     }
