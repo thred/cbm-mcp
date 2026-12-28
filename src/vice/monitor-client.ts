@@ -99,16 +99,13 @@ export class MonitorClient {
         return this.enqueue(async () => {
             await this.open();
             try {
-                return await this.request(command, timeoutMs);
+                return await this.request(command, timeoutMs, inspectUntilTimeout);
             } catch (error) {
                 if (!(error instanceof MonitorTimeoutError) || !inspectUntilTimeout) {
                     throw error;
                 }
                 const match = /(?:^|\n)\s*UNTIL:\s*(\d+)\b/i.exec(error.partialReply);
-                if (!match) {
-                    throw new Error(`${error.message} Temporary breakpoint status is unknown: VICE did not report its ID.`);
-                }
-                const id = match[1];
+                const id = match?.[1];
                 let checkpoints: string;
                 try {
                     await this.open();
@@ -118,8 +115,14 @@ export class MonitorClient {
                     }
                 } catch (inspectionError) {
                     throw new Error(
-                        `${error.message} Temporary breakpoint #${id} status is unknown: inspection failed: ` +
+                        `${error.message} Temporary breakpoint${id ? ` #${id}` : ""} status is unknown: inspection failed: ` +
                             `${inspectionError instanceof Error ? inspectionError.message : String(inspectionError)}.`,
+                    );
+                }
+                if (!id) {
+                    throw new Error(
+                        `${error.message} Temporary breakpoint status is unknown: VICE did not report its ID. ` +
+                            "VICE was paused to inspect checkpoints.",
                     );
                 }
                 const remains = new RegExp(`(?:^|\\n)\\s*UNTIL:\\s*${id}\\b`, "i").test(checkpoints);
@@ -221,7 +224,8 @@ export class MonitorClient {
                 }
             });
         });
-        this.fail(new Error("Session closed after command delivery."));
+        this.ready = false;
+        this.buffer = "";
     }
 
     /** Assemble one instruction and terminate VICE's interactive assembly mode atomically. */
@@ -270,6 +274,13 @@ export class MonitorClient {
     }
 
     private async openOnce(): Promise<void> {
+        if (this.socket && !this.socket.destroyed) {
+            this.buffer = "";
+            const handshake = this.waitForReply(true);
+            this.socket.write("registers\n");
+            await handshake;
+            return;
+        }
         const socket = new Socket();
         this.socket = socket;
         this.buffer = "";
@@ -295,26 +306,31 @@ export class MonitorClient {
         await handshake;
     }
 
-    private request(command: string, timeoutMs?: number): Promise<string> {
-        const reply = this.waitForReply(false, timeoutMs);
+    private request(command: string, timeoutMs?: number, preserveOnTimeout = false): Promise<string> {
+        const reply = this.waitForReply(false, timeoutMs, preserveOnTimeout);
         this.socket!.write(`${command}\n`);
         return reply;
     }
 
-    private waitForReply(requireOutput: boolean, timeoutMs = this.timeoutMs): Promise<string> {
+    private waitForReply(requireOutput: boolean, timeoutMs = this.timeoutMs, preserveOnTimeout = false): Promise<string> {
         return new Promise((resolve, reject) => {
             const timer = setTimeout(() => {
                 const phase = requireOutput ? "connection handshake" : "command";
-                this.fail(
-                    new MonitorTimeoutError(
-                        `VICE monitor ${phase} timed out after ${timeoutMs} ms (${this.host}:${this.port}). ` +
-                            (requireOutput
-                                ? "Check for another client or a stale VICE monitor session."
-                                : "The command may have executed; do not blindly retry state-changing operations."),
-                        this.buffer,
-                    ),
-                    true,
+                const error = new MonitorTimeoutError(
+                    `VICE monitor ${phase} timed out after ${timeoutMs} ms (${this.host}:${this.port}). ` +
+                        (requireOutput
+                            ? "Check for another client or a stale VICE monitor session."
+                            : "The command may have executed; do not blindly retry state-changing operations."),
+                    this.buffer,
                 );
+                if (preserveOnTimeout) {
+                    this.pending = undefined;
+                    this.ready = false;
+                    this.failure = { phase: "command", message: error.message, time: new Date().toISOString() };
+                    reject(error);
+                } else {
+                    this.fail(error, true);
+                }
             }, timeoutMs);
             this.pending = { resolve, reject, timer, requireOutput };
         });

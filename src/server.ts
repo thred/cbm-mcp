@@ -12,7 +12,7 @@ Prefer bounded reads/steps and temporary checkpoints over patches. Stepping chan
 
 Establish intent before mutations, execution control or file operations; preserve state. Never blindly retry a timed-out mutation. Command delivery is not acknowledgment. A read returning only 'Command completed.' has no usable data; try one read-only reconnect, then ask about VICE's UI.
 
-vice_resume sends exit and disconnects; another inspection pauses again. Disconnect does not resume or quit. Keep emulation running when no active debugging need requires a pause. Longer pauses are fine when justified. Report changes, cleanup and final execution state.`;
+vice_resume sends exit; another inspection pauses again. Disconnect does not resume or quit. Keep emulation running when no active debugging need requires a pause. Longer pauses are fine when justified. Report changes, cleanup and final execution state.`;
 
 /** Creates the text-monitor MCP server without choosing a transport. */
 export function createViceMonitorServer(

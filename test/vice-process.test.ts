@@ -34,9 +34,9 @@ describe("VICE process manager", () => {
         expect(spawn).toHaveBeenCalledWith(
             "/opt/vice/bin/x64sc",
             [
-                "-remotemonitor",
                 "-remotemonitoraddress",
                 "ip4://127.0.0.1:6510",
+                "-remotemonitor",
                 "-warp",
                 "-chdir",
                 "/tmp",

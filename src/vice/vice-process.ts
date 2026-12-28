@@ -1,5 +1,4 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { createConnection } from "node:net";
 import { access, readdir } from "node:fs/promises";
 import { constants } from "node:fs";
 import { delimiter, join, resolve } from "node:path";
@@ -187,7 +186,7 @@ export class ViceProcessManager {
             this.validateHostArgument("program", options.program);
         }
 
-        const args = ["-remotemonitor", "-remotemonitoraddress", `ip4://${this.monitor.host}:${this.monitor.port}`];
+        const args = ["-remotemonitoraddress", `ip4://${this.monitor.host}:${this.monitor.port}`, "-remotemonitor"];
         if (options.warp) {
             args.push("-warp");
         }
@@ -219,7 +218,6 @@ export class ViceProcessManager {
         });
         const connect = options.connect ?? true;
         if (connect) {
-            await this.waitForMonitor();
             await this.monitor.connect();
         }
 
@@ -244,9 +242,7 @@ export class ViceProcessManager {
     }
 
     async stop(): Promise<ViceProcessStatus> {
-        if (this.monitor.connected) {
-            await this.monitor.disconnect();
-        }
+        await this.monitor.disconnect();
         const child = this.child;
         if (child && this.running) {
             child.kill("SIGTERM");
@@ -271,34 +267,4 @@ export class ViceProcessManager {
         }
     }
 
-    private async waitForMonitor(timeoutMs = 30000): Promise<void> {
-        const deadline = Date.now() + timeoutMs;
-        while (Date.now() < deadline) {
-            if (!this.running) {
-                throw new Error("VICE exited before the remote text monitor became available.");
-            }
-            if (await this.canConnect()) {
-                return;
-            }
-            await new Promise((resolve) => setTimeout(resolve, 200));
-        }
-        throw new Error(
-            `Timed out after ${timeoutMs} ms waiting for the VICE text monitor at ${this.monitor.host}:${this.monitor.port}.`,
-        );
-    }
-
-    private canConnect(): Promise<boolean> {
-        return new Promise((resolve) => {
-            const socket = createConnection({ host: this.monitor.host, port: this.monitor.port });
-            const finish = (connected: boolean) => {
-                socket.removeAllListeners();
-                socket.destroy();
-                resolve(connected);
-            };
-            socket.setTimeout(500);
-            socket.once("connect", () => finish(true));
-            socket.once("timeout", () => finish(false));
-            socket.once("error", () => finish(false));
-        });
-    }
 }

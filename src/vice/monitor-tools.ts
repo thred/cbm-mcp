@@ -156,7 +156,7 @@ export class ViceMonitorTools {
         const line = command(tokens);
         if (mode === "send") {
             await this.monitor.send(line);
-            return "Command sent; connection closed. Execution or command success is not acknowledged by VICE. Inspect again to reconnect.";
+            return "Command sent. Execution or command success is not acknowledged by VICE. Inspect again to synchronize.";
         }
         if (mode === "assemble") {
             return this.monitor.assemble(line);
@@ -591,13 +591,13 @@ export class ViceMonitorTools {
     @McpUtils.tool({
         name: "vice_resume",
         description:
-            "Resume execution with exit (not quit) and close the socket. The next inspection reconnects and pauses VICE again.",
+            "Resume execution with exit (not quit). The next inspection synchronizes and pauses VICE again.",
         inputSchema: ViceMonitorTools.EMPTY_INPUT,
     })
     async resume(): Promise<string> {
         await this.monitor.resume();
 
-        return "Resume command sent. Monitor connection closed.";
+        return "Resume command sent. Monitor session is no longer synchronized.";
     }
 
     @McpUtils.tool(

@@ -164,6 +164,7 @@ describe("MonitorClient", () => {
     ])("inspects temporary checkpoints after a timeout", async (listing, expected) => {
         const { client, commands } = await monitor((command, socket) => {
             if (command === "until $1000") socket.write("UNTIL: 7  C:$1000  (Stop on exec)\n");
+            else if (command === "registers") socket.write("register data\n(C:$1234) ");
             else if (command === "break") socket.write(`${listing}(C:$1234) `);
         });
         await expect(client.execute("until $1000", 40, true)).rejects.toThrow(
@@ -173,7 +174,10 @@ describe("MonitorClient", () => {
     });
 
     it("reports unknown checkpoint status when VICE did not send its ID", async () => {
-        const { client } = await monitor(() => undefined);
+        const { client } = await monitor((command, socket) => {
+            if (command === "registers") socket.write("register data\n(C:$1234) ");
+            if (command === "break") socket.write("No breakpoints are set\n(C:$1234) ");
+        });
         await expect(client.execute("until $1000", 40, true)).rejects.toThrow(
             "Temporary breakpoint status is unknown",
         );
@@ -195,11 +199,24 @@ describe("MonitorClient", () => {
         expect(await client.execute("registers")).toBe("ok");
     });
 
-    it("resumes without waiting for a prompt and closes the session", async () => {
-        const { client } = await monitor(() => undefined);
+    it("resumes without waiting for a prompt and reuses the connection", async () => {
+        const { client, commands } = await monitor((command, socket) => {
+            if (command === "registers") socket.write("register data\n(C:$1234) ");
+        });
         await client.resume();
         expect(client.connected).toBe(false);
         await client.connect();
+        expect(client.connected).toBe(true);
+        expect(commands).toEqual(["registers", "exit", "registers"]);
+    });
+
+    it("resynchronizes on the same socket after autostart", async () => {
+        const { client, commands } = await monitor((command, socket) => {
+            if (command === "registers") socket.write("register data\n(C:$1234) ");
+        });
+        await client.send('autostart "/tmp/test.prg"');
+        await client.connect();
+        expect(commands).toEqual(["registers", 'autostart "/tmp/test.prg"', "registers"]);
         expect(client.connected).toBe(true);
     });
 
@@ -215,7 +232,8 @@ describe("MonitorClient", () => {
         await client.send("goto C:$1000");
         expect(client.connected).toBe(false);
         await client.connect();
-        expect(commands).toEqual(["registers", "goto C:$1000", "registers"]);
+        expect(commands.slice(0, 2)).toEqual(["registers", "goto C:$1000"]);
+        expect(commands.at(-1)).toBe("registers");
         expect(client.connected).toBe(true);
         await expect(client.send("exit\nquit")).rejects.toThrow("one nonempty");
     });

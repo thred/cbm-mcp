@@ -17,7 +17,7 @@ core tools and continues with the remaining command families.
 | `vice_memory`            | `start`, optional `length`, `format`            | Display computer memory as hex, PETSCII, or screen-code text.             |
 | `vice_disassemble`       | `start`, optional `length`                      | Disassemble a computer-memory byte range.                                 |
 | `vice_step`              | Optional `count`, `mode`                        | Step into instructions or over subroutines.                               |
-| `vice_resume`            | None                                            | Send `exit`, then close the socket without waiting for a prompt.          |
+| `vice_resume`            | None                                            | Send `exit` without waiting for a prompt.                                 |
 | `vice_breakpoints`       | None                                            | List all checkpoints, including breakpoints and watchpoints.              |
 | `vice_breakpoint_set`    | `start`, optional `end`, `operations`           | Create an execution breakpoint or memory watchpoint on the computer.      |
 | `vice_checkpoint_toggle` | `id`, `enabled`                                 | Enable or disable one existing checkpoint.                                |
@@ -95,16 +95,19 @@ labels. A service restart discards lease/session state, not VICE state.
 
 `reply` waits for a normal monitor prompt. `step_out` and `run_until` may execute
 for a long time before replying. Set `VICE_TIMEOUT_MS` for `step_out` or use
-`timeoutMs` for `run_until`. On a `run_until` timeout, the server reconnects and
-pauses VICE to check the temporary checkpoint when its ID was reported. It
+`timeoutMs` for `run_until`. On a `run_until` timeout, the server synchronizes and
+pauses VICE to check the temporary checkpoint. It
 reports an unknown status if the ID or inspection is unavailable; it does not
 delete the checkpoint. There is no asynchronous breakpoint-event subscription.
 
-`send` writes a command and closes the connection without waiting for a prompt,
+`send` writes a command without waiting for a prompt,
 because the command can resume, replace state, disable monitoring, or terminate
 VICE. Success means delivery to the local socket, **not acceptance or successful
 execution by VICE**. Invalid commands might have produced a diagnostic that was
-not captured. Reconnect to inspect state when appropriate; do not blindly retry.
+not captured. The socket remains reserved for this server until disconnected;
+the next inspection synchronizes and may pause VICE. Do not blindly retry.
+`vice_status.connected` indicates a synchronized monitor session, not whether a
+socket is retained while the emulator runs.
 
 `assemble` handles one instruction's interactive assembly prompt and terminates
 assembly with an empty line before releasing the command queue. Repeat the tool
