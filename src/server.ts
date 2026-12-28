@@ -24,7 +24,7 @@ export function createViceMonitorServer(
         additionalTools: [...createC64AnalysisTools(monitor), ...(options.additionalTools ?? [])],
         instructions:
             DEBUGGER_INSTRUCTIONS +
-                "\n\nSee vice_analysis_regions for unused-range guidance. Capture needs consent; analysis is session-local. A new programId replaces analysis; save prior work first. Save/export require consent." +
+            "\n\nSee vice_analysis_regions for unused-range guidance. Capture needs consent; analysis is session-local. A new programId replaces analysis; save prior work first. Save/export require consent." +
             (options.runTool
                 ? "\n\nShared HTTP mode: the first monitor tool acquires the session lease. Use vice_lease_status, vice_lease_release, or confirmed vice_lease_takeover. Do not take over without user consent."
                 : ""),

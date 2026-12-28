@@ -222,8 +222,7 @@ export class ViceMonitorTools {
 
     @McpUtils.tool({
         name: "vice_process_status",
-        description:
-            "Report the VICE process launched by this MCP session and whether its text monitor is connected.",
+        description: "Report the VICE process launched by this MCP session and whether its text monitor is connected.",
         inputSchema: ViceMonitorTools.EMPTY_INPUT,
         annotations: { readOnlyHint: true, openWorldHint: false },
     })
@@ -233,8 +232,7 @@ export class ViceMonitorTools {
 
     @McpUtils.tool({
         name: "vice_stop",
-        description:
-            "Disconnect the text monitor and terminate the VICE process launched by this MCP session.",
+        description: "Disconnect the text monitor and terminate the VICE process launched by this MCP session.",
         inputSchema: ViceMonitorTools.EMPTY_INPUT,
         annotations: { readOnlyHint: false, destructiveHint: true },
     })
@@ -760,10 +758,7 @@ export class ViceMonitorTools {
     runUntil(args: ToolArguments): Promise<string> {
         const timeoutMs = McpUtils.integer(args, "timeoutMs", 1000, 3600000, 300000);
         const tokens = McpUtils.formatArguments(args, { address: ViceMonitorTools.address() });
-        return this.monitor.execute(
-            `until ${tokens.address}`,
-            timeoutMs,
-        );
+        return this.monitor.execute(`until ${tokens.address}`, timeoutMs);
     }
 
     @McpUtils.tool(

@@ -40,7 +40,9 @@ export type ViceExecutableResolver = (machine: ViceMachine, explicitExecutable?:
 
 async function firstExecutable(candidates: readonly string[]): Promise<string | undefined> {
     for (const candidate of candidates) {
-        if (!candidate) continue;
+        if (!candidate) {
+            continue;
+        }
         try {
             await access(candidate, constants.X_OK);
             return resolve(candidate);
@@ -58,10 +60,19 @@ async function viceDirectories(directory: string, machine: ViceMachine): Promise
         for (const entry of entries) {
             if (entry.isDirectory() && /^vice/i.test(entry.name)) {
                 candidates.push(
-                    join(directory, entry.name, "Contents", "Resources", "bin", process.platform === "win32" ? `${machine}.exe` : machine),
+                    join(
+                        directory,
+                        entry.name,
+                        "Contents",
+                        "Resources",
+                        "bin",
+                        process.platform === "win32" ? `${machine}.exe` : machine,
+                    ),
                 );
                 candidates.push(join(directory, entry.name, "Contents", "MacOS", machine));
-                candidates.push(join(directory, entry.name, "bin", process.platform === "win32" ? `${machine}.exe` : machine));
+                candidates.push(
+                    join(directory, entry.name, "bin", process.platform === "win32" ? `${machine}.exe` : machine),
+                );
             }
         }
     } catch {
@@ -70,10 +81,7 @@ async function viceDirectories(directory: string, machine: ViceMachine): Promise
     return candidates;
 }
 
-export async function resolveViceExecutable(
-    machine: ViceMachine,
-    explicitExecutable?: string,
-): Promise<string> {
+export async function resolveViceExecutable(machine: ViceMachine, explicitExecutable?: string): Promise<string> {
     const explicit = explicitExecutable?.trim() || process.env.VICE_EXECUTABLE?.trim();
     const name = process.platform === "win32" ? `${machine}.exe` : machine;
     const candidates: string[] = [];
@@ -90,15 +98,15 @@ export async function resolveViceExecutable(
         }
         candidates.push(...(process.env.PATH ?? "").split(delimiter).map((directory) => join(directory, explicit)));
         const foundByName = await firstExecutable(candidates);
-        if (foundByName) return foundByName;
+        if (foundByName) {
+            return foundByName;
+        }
         throw new Error(
             `VICE executable "${explicit}" was not found in PATH. Set executable or VICE_EXECUTABLE to the correct VICE binary.`,
         );
     }
 
-    const pathCandidates = (process.env.PATH ?? "")
-        .split(delimiter)
-        .map((directory) => join(directory, name));
+    const pathCandidates = (process.env.PATH ?? "").split(delimiter).map((directory) => join(directory, name));
     candidates.push(...pathCandidates);
 
     const viceHome = process.env.VICE_HOME?.trim();
@@ -136,7 +144,9 @@ export async function resolveViceExecutable(
     }
 
     const resolved = await firstExecutable(candidates);
-    if (resolved) return resolved;
+    if (resolved) {
+        return resolved;
+    }
     throw new Error(
         `VICE executable "${machine}" was not found in PATH, VICE_HOME, or standard ${process.platform} locations. Provide the executable argument or set VICE_EXECUTABLE to the correct VICE binary.`,
     );
@@ -176,11 +186,7 @@ export class ViceProcessManager {
             this.validateHostArgument("program", options.program);
         }
 
-        const args = [
-            "-remotemonitor",
-            "-remotemonitoraddress",
-            `ip4://${this.monitor.host}:${this.monitor.port}`,
-        ];
+        const args = ["-remotemonitor", "-remotemonitoraddress", `ip4://${this.monitor.host}:${this.monitor.port}`];
         if (options.workingDirectory !== undefined) {
             args.push("-chdir", options.workingDirectory);
         }

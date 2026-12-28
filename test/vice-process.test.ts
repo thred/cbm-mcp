@@ -19,9 +19,7 @@ describe("VICE process manager", () => {
     it("launches the selected emulator with the documented text monitor options", async () => {
         const monitor = new MonitorClient({ host: "127.0.0.1", port: 6510 });
         const child = fakeChild();
-        const spawn: ViceSpawn = vi.fn(
-            (_executable, _args, _options) => child,
-        ) as unknown as ViceSpawn;
+        const spawn: ViceSpawn = vi.fn((_executable, _args, _options) => child) as unknown as ViceSpawn;
         const resolver: ViceExecutableResolver = vi.fn(async () => "/opt/vice/bin/x64sc");
         const processes = new ViceProcessManager(monitor, spawn, resolver);
 
