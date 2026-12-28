@@ -8,26 +8,27 @@ core tools and continues with the remaining command families.
 
 ## Core Tools
 
-| Tool                     | Arguments                                       | Behavior                                                                  |
-| ------------------------ | ----------------------------------------------- | ------------------------------------------------------------------------- |
-| `vice_status`            | None                                            | Report configured endpoint and local socket state; does not contact VICE. |
-| `vice_connect`           | None                                            | Connect and synchronize using a register read.                            |
-| `vice_disconnect`        | None                                            | Close the socket without sending resume or quit.                          |
-| `vice_registers`         | None                                            | Display registers in the monitor's current address space.                 |
-| `vice_memory`            | `start`, optional `length`, `format`            | Display computer memory as hex, PETSCII, or screen-code text.             |
-| `vice_disassemble`       | `start`, optional `length`                      | Disassemble a computer-memory byte range.                                 |
-| `vice_step`              | Optional `count`, `mode`                        | Step into instructions or over subroutines.                               |
-| `vice_resume`            | None                                            | Send `exit` without waiting for a prompt.                                 |
-| `vice_breakpoints`       | None                                            | List all checkpoints, including breakpoints and watchpoints.              |
-| `vice_breakpoint_set`    | `start`, optional `end`, `operations`           | Create an execution breakpoint or memory watchpoint on the computer.      |
-| `vice_checkpoint_toggle` | `id`, `enabled`                                 | Enable or disable one existing checkpoint.                                |
-| `vice_checkpoint_delete` | `id`                                            | Delete exactly one checkpoint.                                            |
-| `vice_register_set`      | `register`, `value`                             | Set one 6502 register in the current address space.                       |
-| `vice_memory_write`      | `start`, `bytes` or `text`, optional `encoding` | Write bytes or encoded text to computer memory.                           |
-| `vice_help`              | Optional `command`                              | Show all monitor help or help for a single command.                       |
-| `vice_backtrace`         | None                                            | Display the current CPU's best-guess JSR call chain.                      |
-| `vice_screen`            | None                                            | Display the text screen, not a bitmap screenshot.                         |
-| `vice_sidefx`            | Optional `enabled`                              | Query or explicitly enable/disable monitor read side effects.             |
+| Tool                     | Arguments                                       | Behavior                                                                   |
+| ------------------------ | ----------------------------------------------- | -------------------------------------------------------------------------- |
+| `vice_status`            | None                                            | Report configured endpoint and local socket state; does not contact VICE.  |
+| `vice_connect`           | None                                            | Connect and synchronize using a register read.                             |
+| `vice_disconnect`        | None                                            | Close the socket without sending resume or quit.                           |
+| `vice_registers`         | None                                            | Display registers in the monitor's current address space.                  |
+| `vice_memory`            | `start`, optional `length`, `format`            | Display computer memory as hex, PETSCII, or screen-code text.              |
+| `vice_disassemble`       | `start`, optional `length`                      | Disassemble a computer-memory byte range.                                  |
+| `vice_step`              | Optional `count`, `mode`                        | Step into instructions or over subroutines.                                |
+| `vice_resume`            | None                                            | Send `exit` without waiting for a prompt.                                  |
+| `vice_breakpoints`       | None                                            | List all checkpoints, including breakpoints and watchpoints.               |
+| `vice_breakpoint_set`    | `start`, optional `end`, `operations`           | Create an execution breakpoint or memory watchpoint on the computer.       |
+| `vice_checkpoint_toggle` | `id`, `enabled`                                 | Enable or disable one existing checkpoint.                                 |
+| `vice_checkpoint_delete` | `id`                                            | Delete exactly one checkpoint.                                             |
+| `vice_register_set`      | `register`, `value`                             | Set one 6502 register in the current address space.                        |
+| `vice_memory_write`      | `start`, `bytes` or `text`, optional `encoding` | Write bytes or encoded text to computer memory.                            |
+| `vice_help`              | Optional `command`                              | Show all monitor help or help for a single command.                        |
+| `vice_backtrace`         | None                                            | Display the current CPU's best-guess JSR call chain.                       |
+| `vice_screen`            | None                                            | Display the text screen, not a bitmap screenshot.                          |
+| `vice_keyboard_matrix`   | `action`, `row`, `column`                       | Press/release matrix keys or clear injected keys on supported VICE builds. |
+| `vice_sidefx`            | Optional `enabled`                              | Query or explicitly enable/disable monitor read side effects.              |
 
 The core memory tools take decimal JSON integer addresses from 0 to 65535 and
 always use the computer address space (`C:`) and its selected bank. `length` is a
@@ -71,6 +72,10 @@ labels. A service restart discards lease/session state, not VICE state.
   equals `start`. Unqualified numeric ranges may not wrap. Symbolic addresses
   are resolved by VICE, which applies its native range/bank semantics. Do not
   mix address spaces within a range.
+    - `vice_keyboard_matrix` uses native VICE `keymatrix` support. `press` and
+      `release` require a matrix row (0-10) and column (0-7); valid positions depend
+      on the machine. `clear` releases all keys injected by this command. Resume
+      VICE to let programs scan the keys. VICE 3.10 does not support this command.
 - Byte arrays contain 1-256 integers from 0 to 255. `memory_hunt` also accepts
   the string `xx` as a wildcard. No implicit string-to-number conversion occurs.
 - Memory-map masks are 0-255. History counts are 1-10000. Profiling result counts

@@ -246,6 +246,45 @@ export class ViceMonitorTools {
     }
 
     @McpUtils.tool({
+        name: "vice_keyboard_matrix",
+        description:
+            "Press or release a matrix key directly, or clear injected keys. Requires a VICE build with keymatrix support; resume to process input.",
+        inputSchema: {
+            type: "object",
+            properties: {
+                action: { type: "string", enum: ["press", "release", "clear"] },
+                row: { type: "integer", minimum: 0, maximum: 10 },
+                column: { type: "integer", minimum: 0, maximum: 7 },
+            },
+            required: ["action"],
+            additionalProperties: false,
+        },
+        annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true },
+    })
+    async keyboardMatrix(args: ToolArguments): Promise<string> {
+        const tokens = McpUtils.formatArguments(args, {
+            action: ViceMonitorTools.enumeration(["press", "release", "clear"]),
+            row: ViceMonitorTools.optional(ViceMonitorTools.number(0, 10)),
+            column: ViceMonitorTools.optional(ViceMonitorTools.number(0, 7)),
+        });
+        if (tokens.action === "clear" ? tokens.row || tokens.column : !tokens.row || !tokens.column) {
+            throw new Error("Specify row and column for press/release, and neither for clear.");
+        }
+        const help = await this.monitor.execute("help keymatrix");
+        if (/no help available|unknown command|^error\b/im.test(help)) {
+            throw new Error("This VICE build does not support the keymatrix monitor command.");
+        }
+        if (!/\bkeymatrix\b/i.test(help)) {
+            throw new Error(`Could not determine VICE keymatrix support: ${help}`);
+        }
+        const command =
+            tokens.action === "clear"
+                ? "keymatrix clear"
+                : `keymatrix ${tokens.row} ${tokens.column} ${tokens.action === "press" ? "on" : "off"}`;
+        return this.monitor.execute(command);
+    }
+
+    @McpUtils.tool({
         name: "vice_connect",
         description:
             "Connect to the configured VICE text monitor. Reads registers to synchronize and pauses emulation.",
@@ -590,8 +629,7 @@ export class ViceMonitorTools {
 
     @McpUtils.tool({
         name: "vice_resume",
-        description:
-            "Resume execution with exit (not quit). The next inspection synchronizes and pauses VICE again.",
+        description: "Resume execution with exit (not quit). The next inspection synchronizes and pauses VICE again.",
         inputSchema: ViceMonitorTools.EMPTY_INPUT,
     })
     async resume(): Promise<string> {

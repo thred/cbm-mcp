@@ -247,6 +247,7 @@ describe("VICE MCP tools", () => {
                 "launch",
                 "process_status",
                 "stop",
+                "keyboard_matrix",
                 "connect",
                 "disconnect",
                 "registers",
@@ -296,6 +297,44 @@ describe("VICE MCP tools", () => {
         const result = await client.callTool({ name: "vice_run_until", arguments: { address: 4096, timeoutMs: 1200 } });
         expect(result.isError).not.toBe(true);
         expect(execute).toHaveBeenCalledExactlyOnceWith("until $1000", 1200, true);
+    });
+
+    it("presses, releases, and clears matrix keys using the native monitor command", async () => {
+        const { client, execute } = await setup();
+        execute.mockImplementation(async (command) => (command === "help keymatrix" ? "keymatrix [row col]" : "ok"));
+        for (const [arguments_, command] of [
+            [{ action: "press", row: 1, column: 7 }, "keymatrix $1 $7 on"],
+            [{ action: "release", row: 1, column: 7 }, "keymatrix $1 $7 off"],
+            [{ action: "clear" }, "keymatrix clear"],
+        ] as const) {
+            const result = await client.callTool({ name: "vice_keyboard_matrix", arguments: arguments_ });
+            expect(result.isError).not.toBe(true);
+            expect(execute).toHaveBeenLastCalledWith(command);
+        }
+    });
+
+    it("rejects unsupported VICE builds and invalid matrix arguments", async () => {
+        const { client, execute } = await setup();
+        execute.mockResolvedValue("No help available for 'keymatrix'.");
+        const unsupported = await client.callTool({
+            name: "vice_keyboard_matrix",
+            arguments: { action: "press", row: 0, column: 0 },
+        });
+        expect(unsupported.isError).toBe(true);
+        expect(unsupported.content).toEqual([
+            { type: "text", text: "This VICE build does not support the keymatrix monitor command." },
+        ]);
+        execute.mockClear();
+        for (const arguments_ of [
+            { action: "press", row: 1 },
+            { action: "clear", row: 0 },
+            { action: "release", row: 11, column: 1 },
+            { action: "press", row: 1, column: 8 },
+        ]) {
+            const result = await client.callTool({ name: "vice_keyboard_matrix", arguments: arguments_ });
+            expect(result.isError).toBe(true);
+        }
+        expect(execute).not.toHaveBeenCalled();
     });
 
     it.each(commandCases)("rejects unknown and null arguments for additional %s", async (name, args) => {
