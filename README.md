@@ -56,6 +56,9 @@ The `vice_launch` tool resolves a VICE executable in this order:
 Windows installation directories. Set `VICE_EXECUTABLE` to a full executable
 path when VICE is installed in a nonstandard location.
 Pass `warp: true` to `vice_launch` to enable warp before an autostarted program loads.
+On macOS, the standard VICE distribution's launcher is resolved to its bundled
+emulator binary so `vice_stop` terminates the actual process. Other launcher
+scripts must be replaced with a path to the emulator binary.
 
 ### Shared HTTP Service
 

@@ -1,7 +1,7 @@
 import { spawn, type ChildProcess } from "node:child_process";
-import { access, readdir } from "node:fs/promises";
+import { access, open, readdir } from "node:fs/promises";
 import { constants } from "node:fs";
-import { delimiter, join, resolve } from "node:path";
+import { basename, delimiter, dirname, join, resolve } from "node:path";
 import { homedir } from "node:os";
 import type { MonitorClient } from "./monitor-client.js";
 
@@ -33,10 +33,67 @@ export interface ViceProcessStatus {
 export type ViceSpawn = (
     executable: string,
     args: readonly string[],
-    options: { cwd?: string; stdio: "ignore"; detached: false },
+    options: { cwd?: string; stdio: "ignore"; detached: false; env?: NodeJS.ProcessEnv },
 ) => ChildProcess;
 
 export type ViceExecutableResolver = (machine: ViceMachine, explicitExecutable?: string) => Promise<string>;
+
+export interface ViceLaunchExecutable {
+    executable: string;
+    args: string[];
+    env?: NodeJS.ProcessEnv;
+}
+
+export async function prepareViceExecutable(
+    executable: string,
+    machine: ViceMachine,
+    platform: NodeJS.Platform = process.platform,
+): Promise<ViceLaunchExecutable> {
+    const file = await open(executable, "r");
+    const header = Buffer.alloc(2);
+    try {
+        await file.read(header, 0, header.length, 0);
+    } finally {
+        await file.close();
+    }
+
+    let binary = executable;
+    if (header.toString() === "#!") {
+        const bundleBinary = resolve(dirname(executable), "..", "VICE.app", "Contents", "Resources", "bin", machine);
+        if (platform !== "darwin" || basename(executable) !== machine || !(await firstExecutable([bundleBinary]))) {
+            throw new Error(
+                `VICE executable "${executable}" is a launcher script. Select the actual VICE executable so its process can be tracked and stopped.`,
+            );
+        }
+        binary = bundleBinary;
+    }
+
+    const bin = dirname(binary);
+    const resources = dirname(bin);
+    if (
+        platform !== "darwin" ||
+        basename(bin) !== "bin" ||
+        basename(resources) !== "Resources" ||
+        basename(dirname(resources)) !== "Contents" ||
+        basename(dirname(dirname(resources))) !== "VICE.app"
+    ) {
+        return { executable: binary, args: [] };
+    }
+    return {
+        executable: binary,
+        args: ["-directory", join(resources, "share", "vice")],
+        env: {
+            ...process.env,
+            XDG_CONFIG_DIRS: join(resources, "etc", "xdg"),
+            XDG_DATA_DIRS: join(resources, "share"),
+            GTK_DATA_PREFIX: resources,
+            GTK_EXE_PREFIX: resources,
+            GTK_PATH: resources,
+            GDK_PIXBUF_MODULE_FILE: join(resources, "lib", "gdk-pixbuf-2.0", "2.10.0", "loaders.cache"),
+            GTK_IM_MODULE_FILE: join(resources, "lib", "gtk-3.0", "3.0.0", "immodules.cache"),
+        },
+    };
+}
 
 async function firstExecutable(candidates: readonly string[]): Promise<string | undefined> {
     for (const candidate of candidates) {
@@ -167,8 +224,10 @@ export class ViceProcessManager {
                 cwd: options.cwd,
                 stdio: options.stdio,
                 detached: options.detached,
+                ...(options.env === undefined ? {} : { env: options.env }),
             }),
         private readonly executableResolver: ViceExecutableResolver = resolveViceExecutable,
+        private readonly prepareExecutable: typeof prepareViceExecutable = prepareViceExecutable,
     ) {
         this.spawnVice = spawnVice;
     }
@@ -179,14 +238,21 @@ export class ViceProcessManager {
         }
 
         const machine = options.machine ?? "x64sc";
-        const executable = await this.executableResolver(machine, options.executable);
-        this.validateHostArgument("executable", executable);
+        const resolvedExecutable = await this.executableResolver(machine, options.executable);
+        this.validateHostArgument("executable", resolvedExecutable);
+        const prepared = await this.prepareExecutable(resolvedExecutable, machine);
+        const executable = prepared.executable;
         this.validateWorkingDirectory(options.workingDirectory);
         if (options.program !== undefined) {
             this.validateHostArgument("program", options.program);
         }
 
-        const args = ["-remotemonitoraddress", `ip4://${this.monitor.host}:${this.monitor.port}`, "-remotemonitor"];
+        const args = [
+            ...prepared.args,
+            "-remotemonitoraddress",
+            `ip4://${this.monitor.host}:${this.monitor.port}`,
+            "-remotemonitor",
+        ];
         if (options.warp) {
             args.push("-warp");
         }
@@ -203,6 +269,7 @@ export class ViceProcessManager {
                 ...(options.workingDirectory === undefined ? {} : { cwd: options.workingDirectory }),
                 stdio: "ignore",
                 detached: false,
+                ...(prepared.env === undefined ? {} : { env: prepared.env }),
             });
         } catch (error) {
             throw new Error(`Failed to start VICE: ${error instanceof Error ? error.message : String(error)}`);
@@ -245,7 +312,22 @@ export class ViceProcessManager {
         await this.monitor.disconnect();
         const child = this.child;
         if (child && this.running) {
-            child.kill("SIGTERM");
+            await new Promise<void>((resolve, reject) => {
+                const timer = setTimeout(() => {
+                    child.off("exit", onExit);
+                    reject(new Error(`VICE process ${child.pid} did not exit after SIGTERM.`));
+                }, 5000);
+                const onExit = () => {
+                    clearTimeout(timer);
+                    resolve();
+                };
+                child.once("exit", onExit);
+                if (!child.kill("SIGTERM")) {
+                    clearTimeout(timer);
+                    child.off("exit", onExit);
+                    reject(new Error(`Failed to send SIGTERM to VICE process ${child.pid}.`));
+                }
+            });
         }
         return this.status();
     }
@@ -266,5 +348,4 @@ export class ViceProcessManager {
             this.validateHostArgument("workingDirectory", value);
         }
     }
-
 }
