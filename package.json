@@ -21,8 +21,8 @@
         }
     },
     "scripts": {
-        "start": "node dist/stdio.js",
-        "start:http": "node dist/cli.js --http",
+        "start": "npm run build && node dist/cli.js --http",
+        "start:stdio": "npm run build && node dist/stdio.js",
         "dev": "tsx src/stdio.ts",
         "build": "npm run clean && tsc",
         "watch": "tsc --watch --preserveWatchOutput",
